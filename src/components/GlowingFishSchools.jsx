@@ -13,9 +13,9 @@ function getBedElevation(x, z) {
 
 // -------------------------------------------------------------
 // 1. Realistic Hydrodynamic Streamline Fish Anatomy Geometry
-// Features: Smooth fusiform body with pear-shaped lateral compression,
-// organic drop belly with keel, bilobed forked tail fan, scalloped arched dorsal fin,
-// cambered paddle pectoral fins, pelvic/anal fins, and smoothly nested eyes.
+// Features: Plump fat belly with keel, strict 3:6 tail fin to body ratio,
+// bilobed forked tail fan, scalloped arched dorsal fin, cambered paddle pectoral fins,
+// pelvic/anal fins, and smoothly nested eyes.
 // -------------------------------------------------------------
 function createSmoothFishBody() {
   const rings = 22;
@@ -23,43 +23,49 @@ function createSmoothFishBody() {
   const vertices = [];
   const colors = [];
 
+  // Body length = 0.080 - (-0.140) = 0.220m (6 units in 3:6 ratio)
   const getProfile = (s) => {
-    const z = 0.095 - s * 0.230;
+    const z = 0.080 - s * 0.220;
 
     let w;
-    if (s < 0.18) {
-      w = 0.009 + (s / 0.18) * 0.027;
-    } else if (s < 0.48) {
-      const t = (s - 0.18) / 0.30;
-      w = 0.036 + Math.sin(t * Math.PI) * 0.007;
+    if (s < 0.16) {
+      w = 0.010 + (s / 0.16) * 0.030;
+    } else if (s < 0.55) {
+      // Plump, fat lateral belly girth
+      const t = (s - 0.16) / 0.39;
+      w = 0.040 + Math.sin(t * Math.PI) * 0.016;
     } else {
-      const t = (s - 0.48) / 0.52;
-      w = 0.036 * (1.0 - Math.pow(t, 1.25) * 0.86);
+      // Taper down to slender tail wrist
+      const t = (s - 0.55) / 0.45;
+      w = 0.042 * (1.0 - Math.pow(t, 1.2) * 0.85);
     }
 
     let hTop, hBottom;
     if (s < 0.20) {
       const t = s / 0.20;
-      hTop = 0.006 + t * 0.024;
-      hBottom = 0.006 + t * 0.026;
-    } else if (s < 0.55) {
-      const t = (s - 0.20) / 0.35;
-      hTop = 0.030 + Math.sin(t * Math.PI * 0.85) * 0.009;
-      hBottom = 0.032 + Math.sin(t * Math.PI) * 0.025;
+      hTop = 0.008 + t * 0.024;
+      hBottom = 0.008 + t * 0.026;
+    } else if (s < 0.60) {
+      // Plump, fat rounded drop belly (deepened ventral droop)
+      const t = (s - 0.20) / 0.40;
+      hTop = 0.032 + Math.sin(t * Math.PI * 0.85) * 0.009;
+      hBottom = 0.034 + Math.sin(t * Math.PI) * 0.045;
     } else {
-      const t = (s - 0.55) / 0.45;
-      hTop = 0.032 * (1.0 - t * 0.65);
-      hBottom = 0.042 * (1.0 - t * 0.76);
+      const t = (s - 0.60) / 0.40;
+      hTop = 0.034 * (1.0 - t * 0.65);
+      hBottom = 0.045 * (1.0 - t * 0.72);
     }
 
-    const yCenter = (hTop - hBottom) * 0.32;
+    const yCenter = (hTop - hBottom) * 0.34;
     return { z, w, hTop, hBottom, yCenter };
   };
 
   const getPoint = (p, a) => {
     const cosA = Math.cos(a);
     const sinA = Math.sin(a);
-    const x = cosA * p.w * 0.82;
+    // Plump pear-shaped transverse cross-section: lower belly expands laterally
+    const bellyBulge = sinA < 0 ? (1.0 + Math.abs(sinA) * 0.24) : 1.0;
+    const x = cosA * p.w * 0.88 * bellyBulge;
     const yRad = sinA >= 0 ? p.hTop : p.hBottom;
     const y = sinA * yRad + p.yCenter;
     return [x, y, p.z];
@@ -68,7 +74,7 @@ function createSmoothFishBody() {
   const pushTri = (vA, vB, vC) => {
     vertices.push(...vA, ...vB, ...vC);
     [vA, vB, vC].forEach((v) => {
-      const isBelly = v[1] < -0.012;
+      const isBelly = v[1] < -0.014;
       const factor = isBelly ? 0.85 : 1.0;
       colors.push(factor, factor * 1.02, factor * 1.06);
     });
@@ -94,8 +100,8 @@ function createSmoothFishBody() {
     }
   }
 
-  // Soft rounded snout closure at mouth
-  const snoutCenter = [0.0, -0.002, 0.098];
+  // Soft rounded snout closure at mouth (+0.082m)
+  const snoutCenter = [0.0, -0.002, 0.082];
   const pMouth = getProfile(0);
   for (let j = 0; j < segments; j++) {
     const a0 = (j / segments) * Math.PI * 2;
@@ -116,6 +122,8 @@ function createSmoothCaudalFin() {
   const rays = 14;
   const spans = 7;
 
+  // Tail fin length = 0.110m (exactly 3 units compared to 6 units body length = 3:6 ratio)
+  // Base at z = -0.138m, trailing edge at z = -0.248m to -0.260m
   for (let sp = 0; sp < spans; sp++) {
     const t0 = sp / spans;
     const t1 = (sp + 1) / spans;
@@ -125,9 +133,9 @@ function createSmoothCaudalFin() {
       const u1 = (r + 1) / (rays - 1);
 
       const getFinPoint = (t, u) => {
-        const lobeReach = 1.0 + Math.pow(Math.abs(u - 0.5) * 2.0, 1.35) * 0.32;
-        const z = -0.132 - t * 0.138 * lobeReach;
-        const flare = 0.016 + Math.pow(t, 1.15) * 0.154;
+        const lobeReach = 1.0 + Math.pow(Math.abs(u - 0.5) * 2.0, 1.35) * 0.18;
+        const z = -0.138 - t * 0.110 * lobeReach;
+        const flare = 0.016 + Math.pow(t, 1.15) * 0.148;
         const y = (u - 0.5) * flare;
         const x = Math.sin((u - 0.5) * Math.PI) * 0.0035 * Math.sin(t * Math.PI);
         return [x, y, z];
@@ -141,7 +149,7 @@ function createSmoothCaudalFin() {
       const pushTri = (vA, vB, vC) => {
         vertices.push(...vA, ...vB, ...vC);
         [vA, vB, vC].forEach((v) => {
-          const distToTip = (-v[2] - 0.132) / 0.145;
+          const distToTip = (-v[2] - 0.138) / 0.115;
           const factor = 0.95 + Math.pow(Math.max(0, distToTip), 1.4) * 0.60;
           colors.push(factor, factor, factor * 1.05);
         });
@@ -267,17 +275,17 @@ function createSmoothPelvicAndAnalFins() {
   const vertices = [];
   const colors = [];
 
-  // 1. Paired Pelvic Fins under belly flanks
+  // 1. Paired Pelvic Fins under fat belly flanks
   [-1, 1].forEach((side) => {
     const spans = 4;
     for (let s = 0; s < spans; s++) {
       const t0 = s / spans;
       const t1 = (s + 1) / spans;
 
-      const p0_base = [side * 0.022, -0.046 - t0 * 0.006, -0.015 - t0 * 0.025];
-      const p1_base = [side * 0.022, -0.046 - t1 * 0.006, -0.015 - t1 * 0.025];
-      const p0_tip  = [side * (0.024 + t0 * 0.032), -0.050 - t0 * 0.030, -0.020 - t0 * 0.035];
-      const p1_tip  = [side * (0.024 + t1 * 0.032), -0.050 - t1 * 0.030, -0.020 - t1 * 0.035];
+      const p0_base = [side * 0.026, -0.055 - t0 * 0.006, -0.015 - t0 * 0.025];
+      const p1_base = [side * 0.026, -0.055 - t1 * 0.006, -0.015 - t1 * 0.025];
+      const p0_tip  = [side * (0.028 + t0 * 0.034), -0.060 - t0 * 0.032, -0.020 - t0 * 0.035];
+      const p1_tip  = [side * (0.028 + t1 * 0.034), -0.060 - t1 * 0.032, -0.020 - t1 * 0.035];
 
       const pushTri = (vA, vB, vC) => {
         vertices.push(...vA, ...vB, ...vC);
@@ -297,14 +305,14 @@ function createSmoothPelvicAndAnalFins() {
     const t0 = s / analSpans;
     const t1 = (s + 1) / analSpans;
 
-    const z0 = -0.065 - t0 * 0.055;
-    const z1 = -0.065 - t1 * 0.055;
+    const z0 = -0.070 - t0 * 0.060;
+    const z1 = -0.070 - t1 * 0.060;
 
-    const baseY0 = -0.035 + t0 * 0.015;
-    const baseY1 = -0.035 + t1 * 0.015;
+    const baseY0 = -0.045 + t0 * 0.025;
+    const baseY1 = -0.045 + t1 * 0.025;
 
-    const h0 = Math.sin(t0 * Math.PI) * 0.024;
-    const h1 = Math.sin(t1 * Math.PI) * 0.024;
+    const h0 = Math.sin(t0 * Math.PI) * 0.026;
+    const h1 = Math.sin(t1 * Math.PI) * 0.026;
 
     const p0_base = [0.0, baseY0, z0];
     const p1_base = [0.0, baseY1, z1];
@@ -504,8 +512,8 @@ export function GlowingFishSchools() {
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        // Longitudinal spine progression: 0.0 at snout (+0.095m) to 1.0 at tail fin tip (-0.270m)
-        float sProg = clamp((0.080 - position.z) / 0.340, 0.0, 1.0);
+        // Longitudinal spine progression: 0.0 at snout (+0.080m) to 1.0 at tail fin tip (-0.260m)
+        float sProg = clamp((0.075 - position.z) / 0.325, 0.0, 1.0);
 
         // Carangiform / Subcarangiform amplitude envelope:
         // Head stays nearly steady; body flexes with fluid muscular power toward caudal fin
@@ -516,17 +524,17 @@ export function GlowingFishSchools() {
         float muscleHarmonic = sin(uTime * 13.0 - position.z * 32.0) * 0.12;
         transformed.x += (spinalWave + muscleHarmonic) * spineAmp;
 
-        // Pectoral fin sculling flutter (vertices on the outer flanks near the gills)
-        if (abs(position.x) > 0.035 && position.z > -0.05 && position.z < 0.06) {
-          float finDist = clamp((abs(position.x) - 0.035) / 0.075, 0.0, 1.0);
+        // Pectoral fin sculling flutter (vertices on the outer flanks of plump belly near gills)
+        if (abs(position.x) > 0.038 && position.z > -0.05 && position.z < 0.06) {
+          float finDist = clamp((abs(position.x) - 0.038) / 0.075, 0.0, 1.0);
           float scull = sin(uTime * 9.2 + position.x * 14.0) * 0.010 * finDist;
           transformed.y += scull;
           transformed.z += scull * 0.35;
         }
 
         // Caudal fin vertical flutter & phase lag
-        if (position.z < -0.130) {
-          float tailSpan = clamp((-position.z - 0.130) / 0.140, 0.0, 1.0);
+        if (position.z < -0.138) {
+          float tailSpan = clamp((-position.z - 0.138) / 0.115, 0.0, 1.0);
           transformed.y += cos(uTime * 6.5 - position.z * 18.0) * 0.007 * tailSpan;
         }
         `
