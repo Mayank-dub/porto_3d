@@ -308,14 +308,15 @@ function createTwoLayerFountainPlantGeometry() {
 }
 
 // 7 Strategic Clustered Rock Oasis Formations across the pond
+// Featuring slightly bigger anchor boulders, companion boulders, and clustered small river pebbles
 const ROCK_CLUSTERS = [
-  { x: -5.8, z: -5.2, mainScale: 0.85, companionCount: 4 }, // Upper-left cluster
-  { x: 5.2,  z: -5.8, mainScale: 0.78, companionCount: 4 }, // Upper-right cluster
-  { x: -7.2, z: 2.2,  mainScale: 0.82, companionCount: 4 }, // West cluster
-  { x: 6.8,  z: 3.2,  mainScale: 0.76, companionCount: 4 }, // East cluster
-  { x: -2.2, z: 6.8,  mainScale: 0.80, companionCount: 4 }, // South-west cluster
-  { x: 3.8,  z: 6.5,  mainScale: 0.75, companionCount: 4 }, // South-east cluster
-  { x: -1.2, z: -7.6, mainScale: 0.74, companionCount: 3 }, // North cluster
+  { x: -5.8, z: -5.2, mainScale: 1.18, companionCount: 4, pebbleCount: 11 }, // Upper-left cluster
+  { x: 5.2,  z: -5.8, mainScale: 1.10, companionCount: 4, pebbleCount: 10 }, // Upper-right cluster
+  { x: -7.2, z: 2.2,  mainScale: 1.14, companionCount: 4, pebbleCount: 12 }, // West cluster
+  { x: 6.8,  z: 3.2,  mainScale: 1.08, companionCount: 4, pebbleCount: 10 }, // East cluster
+  { x: -2.2, z: 6.8,  mainScale: 1.12, companionCount: 4, pebbleCount: 11 }, // South-west cluster
+  { x: 3.8,  z: 6.5,  mainScale: 1.06, companionCount: 4, pebbleCount: 10 }, // South-east cluster
+  { x: -1.2, z: -7.6, mainScale: 1.05, companionCount: 3, pebbleCount: 9 },  // North cluster
 ];
 
 // -------------------------------------------------------------
@@ -428,6 +429,8 @@ export function SubmergedSeabed({ playerRef }) {
       new THREE.Color('#4c433a'), // neutral river rock
       new THREE.Color('#363028'), // deep peat boulder
       new THREE.Color('#463e35'), // earthy river stone
+      new THREE.Color('#52473d'), // weathered silt stone
+      new THREE.Color('#2d2620'), // dark submerged pebble
     ];
 
     const plants = [];
@@ -439,45 +442,86 @@ export function SubmergedSeabed({ playerRef }) {
     ];
 
     ROCK_CLUSTERS.forEach((cluster, cIdx) => {
-      // A. Central larger boulder of the cluster (lowered to ensure rock peaks stay below -0.34m)
       const cx = cluster.x;
       const cz = cluster.z;
       const mainScale = cluster.mainScale;
-      const mainY = getBedElevation(cx, cz) + mainScale * 0.15;
+
+      // A. Primary Prominent Boulder (Slightly bigger, anchored on bed, peaks below -0.27m)
+      const mainY = getBedElevation(cx, cz) + mainScale * 0.08;
       dummy.position.set(cx, mainY, cz);
-      dummy.rotation.set((cIdx % 2) * 0.1, cIdx * 0.85, (cIdx % 3) * 0.1);
-      dummy.scale.set(mainScale * 1.25, mainScale, mainScale);
+      dummy.rotation.set((cIdx % 2) * 0.08, cIdx * 0.85, (cIdx % 3) * 0.08);
+      dummy.scale.set(mainScale * 1.34, mainScale * 0.76, mainScale * 1.18);
       dummy.updateMatrix();
       stones.push({
         matrix: dummy.matrix.clone(),
         color: stonePalette[cIdx % stonePalette.length],
       });
 
-      // B. Companion rocks tightly clustered around the central boulder
+      // B. Secondary Large Boulder (Nestled alongside the primary anchor boulder)
+      const b2Angle = cIdx * 1.45 + 0.35;
+      const b2Dist = 0.65 + (cIdx % 2) * 0.12;
+      const b2x = cx + Math.cos(b2Angle) * b2Dist;
+      const b2z = cz + Math.sin(b2Angle) * b2Dist;
+      const b2Scale = mainScale * 0.72;
+      const b2Y = getBedElevation(b2x, b2z) + b2Scale * 0.09;
+      dummy.position.set(b2x, b2Y, b2z);
+      dummy.rotation.set((cIdx % 3) * 0.10, cIdx * 1.6 + 1.2, (cIdx % 2) * 0.10);
+      dummy.scale.set(b2Scale * 1.25, b2Scale * 0.72, b2Scale * 1.10);
+      dummy.updateMatrix();
+      stones.push({
+        matrix: dummy.matrix.clone(),
+        color: stonePalette[(cIdx + 1) % stonePalette.length],
+      });
+
+      // C. Medium Companion Rocks clustered around the boulder flanks
       for (let k = 0; k < cluster.companionCount; k++) {
-        const angle = (k / cluster.companionCount) * Math.PI * 2 + (cIdx % 3) * 0.4;
-        const dist = 0.35 + (k % 2) * 0.18; // nestled close to main boulder
+        const angle = (k / cluster.companionCount) * Math.PI * 2 + (cIdx % 3) * 0.45;
+        const dist = 0.68 + (k % 2) * 0.22;
         const sx = cx + Math.cos(angle) * dist;
         const sz = cz + Math.sin(angle) * dist;
-        const sScale = 0.32 + (k % 3) * 0.08;
-        const sy = getBedElevation(sx, sz) + sScale * 0.14;
+        const sScale = 0.36 + (k % 3) * 0.08;
+        const sy = getBedElevation(sx, sz) + sScale * 0.12;
 
         dummy.position.set(sx, sy, sz);
-        dummy.rotation.set((Math.random() - 0.5) * 0.2, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.2);
-        dummy.scale.set(sScale * 1.18, sScale, sScale);
+        dummy.rotation.set((Math.random() - 0.5) * 0.25, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.25);
+        dummy.scale.set(sScale * 1.20, sScale * 0.70, sScale * 1.05);
         dummy.updateMatrix();
         stones.push({
           matrix: dummy.matrix.clone(),
-          color: stonePalette[(cIdx + k + 1) % stonePalette.length],
+          color: stonePalette[(cIdx + k + 2) % stonePalette.length],
         });
       }
 
-      // C. Two-Layered Parabolic Fountain Plants PRESENT ONLY AROUND THE CLUSTERED ROCKS
-      const plantsAroundCluster = 6;
+      // D. Small River Pebbles clustered tightly around boulder bases and fringes
+      const pebbleCount = cluster.pebbleCount || 10;
+      for (let p = 0; p < pebbleCount; p++) {
+        const pAngle = (p / pebbleCount) * Math.PI * 2 + Math.sin(p * 2.1) * 0.45;
+        const pDist = 0.52 + (p % 4) * 0.22;
+        const px = cx + Math.cos(pAngle) * pDist;
+        const pz = cz + Math.sin(pAngle) * pDist;
+        const pScale = 0.11 + (p % 5) * 0.026; // 0.11m to 0.21m small river pebbles
+        const py = getBedElevation(px, pz) + pScale * 0.06;
+
+        dummy.position.set(px, py, pz);
+        dummy.rotation.set(
+          (p % 3) * 0.15 + (Math.random() - 0.5) * 0.15,
+          p * 1.85,
+          (p % 2) * 0.15 + (Math.random() - 0.5) * 0.15
+        );
+        dummy.scale.set(pScale * 1.30, pScale * 0.60, pScale * 1.15);
+        dummy.updateMatrix();
+        stones.push({
+          matrix: dummy.matrix.clone(),
+          color: stonePalette[(cIdx + p) % stonePalette.length],
+        });
+      }
+
+      // E. Two-Layered Parabolic Fountain Plants PRESENT ONLY AROUND THE CLUSTERED ROCKS
+      const plantsAroundCluster = 8;
       for (let p = 0; p < plantsAroundCluster; p++) {
-        const pAngle = (p / plantsAroundCluster) * Math.PI * 2 + (p % 2) * 0.22;
-        // Nestled immediately around the rock cluster perimeter (0.75m to 1.25m from center)
-        const pDist = 0.75 + (p % 3) * 0.18;
+        const pAngle = (p / plantsAroundCluster) * Math.PI * 2 + (p % 2) * 0.18;
+        // Nestled immediately around the rock cluster perimeter (1.05m to 1.45m from center)
+        const pDist = 1.05 + (p % 3) * 0.20;
         const px = cx + Math.cos(pAngle) * pDist;
         const pz = cz + Math.sin(pAngle) * pDist;
         const py = getBedElevation(px, pz);
@@ -723,11 +767,11 @@ export function SubmergedSeabed({ playerRef }) {
             position={[rc.x + 0.1, bedY + 0.012, rc.z + 0.12]}
             rotation={[-Math.PI / 2, 0, 0]}
           >
-            <planeGeometry args={[2.4, 2.4]} />
+            <planeGeometry args={[3.2, 3.2]} />
             <meshBasicMaterial
               map={shadowTexture}
               transparent
-              opacity={0.32}
+              opacity={0.34}
               depthWrite={false}
               side={THREE.DoubleSide}
             />
