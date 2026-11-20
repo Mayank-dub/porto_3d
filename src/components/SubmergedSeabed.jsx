@@ -342,12 +342,103 @@ function getPlantScale(sizeCategory, seed) {
 }
 
 // -------------------------------------------------------------
+// 4. Underwater Sinuous Ribbon Kelp Geometry for Sparse Regions
+// Multi-bladed kelp clump with twisting, ruffled, serpentine fronds
+// -------------------------------------------------------------
+function createUnderwaterKelpGeometry() {
+  const stalks = [];
+  const bladeCount = 4;
+  const segments = 16;
+
+  for (let i = 0; i < bladeCount; i++) {
+    const angle = (i / bladeCount) * Math.PI * 2 + (i % 2) * 0.25;
+    const height = 0.74 + (i % 3) * 0.08; // 0.74m to 0.90m tall
+    const width = 0.085 + (i % 2) * 0.02;
+    const geom = new THREE.PlaneGeometry(width, height, 2, segments);
+    const pos = geom.attributes.position;
+
+    const baseOffset = 0.04 + (i % 2) * 0.03;
+    const twistTotal = 0.85 + (i % 3) * 0.35; // Organic axial twist
+
+    for (let v = 0; v < pos.count; v++) {
+      const rawY = pos.getY(v) + height / 2; // 0 (root) to height (tip)
+      const s = Math.max(0, Math.min(1, rawY / height));
+
+      // Kelp frond width profile: slender stipe, broad undulating body, tapered tip
+      const widthProfile = Math.sin(s * Math.PI * 0.85 + 0.15);
+      const rawX = pos.getX(v) * widthProfile;
+
+      // Edge ruffle wave along the blade
+      const ruffle = Math.sin(s * Math.PI * 7.0 + i) * 0.012 * Math.sign(pos.getX(v));
+
+      // Organic twist along blade
+      const twist = s * twistTotal;
+      const cosT = Math.cos(twist), sinT = Math.sin(twist);
+      const rx = (rawX + ruffle) * cosT;
+      const rz = (rawX + ruffle) * sinT;
+
+      // Gentle natural outward lean
+      const lean = Math.pow(s, 1.4) * (0.12 + (i % 2) * 0.06);
+      const lx = Math.cos(angle) * (baseOffset + lean);
+      const lz = Math.sin(angle) * (baseOffset + lean);
+
+      pos.setXYZ(v, rx + lx, rawY, rz + lz);
+    }
+    geom.computeVertexNormals();
+    stalks.push(geom);
+  }
+
+  const merged = mergeGeometries(stalks, false);
+  stalks.forEach((b) => b.dispose());
+  return merged;
+}
+
+// 34 Underwater Kelp Clumps placed across the sparse open-water regions of the pond
+const SPARSE_KELP_LOCATIONS = [
+  { x: -5.2, z: 1.0 },
+  { x: -2.5, z: -4.7 },
+  { x: 5.3,  z: 0.1 },
+  { x: -6.7, z: -2.3 },
+  { x: -0.1, z: 7.1 },
+  { x: -3.5, z: -8.2 },
+  { x: 8.0,  z: -4.0 },
+  { x: 6.2,  z: 6.4 },
+  { x: 2.4,  z: 8.6 },
+  { x: -4.1, z: 7.9 },
+  { x: -2.4, z: -10.4 },
+  { x: 2.1,  z: -10.5 },
+  { x: 6.2,  z: -8.7 },
+  { x: 10.2, z: 3.2 },
+  { x: -2.1, z: 10.5 },
+  { x: -7.9, z: 7.3 },
+  { x: -10.1, z: 3.4 },
+  { x: -9.3, z: -5.2 },
+  { x: -6.4, z: -8.6 },
+  { x: 5.6,  z: -11.2 },
+  { x: 9.2,  z: -8.5 },
+  { x: 11.6, z: -4.7 },
+  { x: 12.5, z: -0.3 },
+  { x: 10.9, z: 6.1 },
+  { x: 8.1,  z: 9.6 },
+  { x: 4.2,  z: 11.8 },
+  { x: -0.2, z: 12.5 },
+  { x: -4.6, z: 11.6 },
+  { x: -11.1, z: 5.7 },
+  { x: -12.4, z: 1.5 },
+  { x: -12.1, z: -3.0 },
+  { x: -8.9, z: -8.8 },
+  { x: -5.2, z: -11.4 },
+  { x: -0.9, z: -12.5 }
+];
+
+// -------------------------------------------------------------
 // Main Submerged Seabed Component (y = -0.90)
 // -------------------------------------------------------------
 export function SubmergedSeabed({ playerRef }) {
   const bedMatRef = useRef();
   const stonesMeshRef = useRef();
   const plantsMeshRef = useRef();
+  const kelpMeshRef = useRef();
   const playerShadowRef = useRef();
 
   const dummy = useMemo(() => new THREE.Object3D(), []);
@@ -602,7 +693,37 @@ export function SubmergedSeabed({ playerRef }) {
       }
     });
 
-    return { stoneInstances: stones, plantInstances: plants };
+    // 3. Sinuous Ribbon Kelp in Sparse Open-Water Regions
+    const kelps = [];
+    const kelpPalette = [
+      new THREE.Color('#386432'), // deep olive green kelp
+      new THREE.Color('#497b3e'), // translucent sunlit kelp
+      new THREE.Color('#2e5328'), // shaded forest kelp blade
+      new THREE.Color('#588c4a'), // bright ribbon edge
+      new THREE.Color('#3f6d36'), // rich marine kelp
+      new THREE.Color('#284523'), // deep benthic ribbon
+    ];
+
+    SPARSE_KELP_LOCATIONS.forEach((loc, kIdx) => {
+      const kx = loc.x;
+      const kz = loc.z;
+      const ky = getBedElevation(kx, kz);
+      const kScale = 0.88 + (kIdx % 4) * 0.11; // 0.88m to 1.21m tall
+      const rotY = (kIdx * 1.65) % (Math.PI * 2);
+      const phase = kIdx * 0.85;
+
+      kelps.push({
+        x: kx,
+        y: ky,
+        z: kz,
+        scale: kScale,
+        rotY,
+        phase,
+        color: kelpPalette[kIdx % kelpPalette.length],
+      });
+    });
+
+    return { stoneInstances: stones, plantInstances: plants, kelpInstances: kelps };
   }, [dummy]);
 
   useEffect(() => {
@@ -625,7 +746,22 @@ export function SubmergedSeabed({ playerRef }) {
         plantsMeshRef.current.instanceColor.needsUpdate = true;
       }
     }
-  }, [stoneInstances, plantInstances]);
+
+    if (kelpMeshRef.current) {
+      kelpInstances.forEach((k, i) => {
+        dummy.position.set(k.x, k.y, k.z);
+        dummy.rotation.set(0, k.rotY, 0);
+        dummy.scale.set(k.scale, k.scale, k.scale);
+        dummy.updateMatrix();
+        kelpMeshRef.current.setMatrixAt(i, dummy.matrix);
+        kelpMeshRef.current.setColorAt(i, k.color);
+      });
+      kelpMeshRef.current.instanceMatrix.needsUpdate = true;
+      if (kelpMeshRef.current.instanceColor) {
+        kelpMeshRef.current.instanceColor.needsUpdate = true;
+      }
+    }
+  }, [stoneInstances, plantInstances, kelpInstances, dummy]);
 
   // 3. Two-Layered Parabolic Fountain Underwater Plant Material with GPU Wave Current Sway
   const rosetteGeo = useMemo(() => createTwoLayerFountainPlantGeometry(), []);
@@ -718,7 +854,99 @@ export function SubmergedSeabed({ playerRef }) {
     return mat;
   }, []);
 
-  // 4. Soft Shadow Textures & Contact Shadows
+  // 4. Underwater Sinuous Ribbon Kelp Material with GPU Serpentine S-Curve Sway & Komorebi Light
+  const kelpGeo = useMemo(() => createUnderwaterKelpGeometry(), []);
+  const kelpMat = useMemo(() => {
+    const mat = new THREE.MeshStandardMaterial({
+      roughness: 0.55,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = { value: 0 };
+      mat.userData.shader = shader;
+      shader.vertexShader = `
+        uniform float uTime;
+        varying vec3 vKelpWorldPos;
+        varying float vKelpHeight;
+      ` + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        // Stalk height: 0 at anchor, 1 at blade tips (up to ~0.90m)
+        float h = clamp(position.y / 0.88, 0.0, 1.0);
+        vKelpHeight = h;
+        float flex = h * h; // Firm anchor on sand, fluid whipping at upper blade
+
+        #ifdef USE_INSTANCING
+          vec4 kWPos = instanceMatrix * vec4(position, 1.0);
+        #else
+          vec4 kWPos = modelMatrix * vec4(position, 1.0);
+        #endif
+        vKelpWorldPos = kWPos.xyz;
+
+        // Traveling serpentine S-curve wave propagating upward along blade
+        float travelWave = uTime * 1.55 - (kWPos.x * 0.38 + kWPos.z * 0.36) - h * 4.4;
+        float sCurve = sin(travelWave) * 0.26 * flex;
+        float crossTwist = cos(travelWave * 0.75 + 1.1) * 0.12 * flex;
+
+        // Surge along water flow (+X, +Z)
+        transformed.x += sCurve * 0.75 + crossTwist * 0.25;
+        transformed.z += sCurve * 0.65 - crossTwist * 0.30;
+        // Upper blades dip gently under hydrodynamic drag
+        transformed.y -= abs(sCurve) * 0.16;
+        `
+      );
+      shader.fragmentShader = `
+        varying vec3 vKelpWorldPos;
+        varying float vKelpHeight;
+        uniform float uTime;
+
+        vec2 komorebiRot(vec2 v, float a) {
+          float c = cos(a), s = sin(a);
+          return vec2(v.x * c - v.y * s, v.x * s + v.y * c);
+        }
+
+        float getKomorebi(vec2 p, float time) {
+          vec2 breeze = vec2(
+            sin(time * 0.75 + p.y * 0.22) * 0.32 + cos(time * 1.35) * 0.08,
+            cos(time * 0.65 + p.x * 0.20) * 0.32 + sin(time * 1.20) * 0.08
+          );
+          vec2 kp = p + breeze;
+          float bandCoord = kp.x * -0.73 + kp.y * 0.68;
+          float sunCoord  = kp.x *  0.68 + kp.y *  0.73;
+          float b1 = sin(bandCoord * 0.32 + sin(sunCoord * 0.20) * 1.5);
+          float b2 = sin(bandCoord * 0.65 + 1.2) * 0.35;
+          float band = clamp((b1 + b2) * 0.5 + 0.5, 0.0, 1.0);
+          vec2 p1 = kp * 0.75;
+          vec2 p2 = komorebiRot(kp * 1.35, 0.78) + vec2(4.2, 7.9);
+          vec2 p3 = komorebiRot(kp * 2.20, 1.35) + vec2(12.7, 3.4);
+          float n1 = sin(p1.x) * cos(p1.y);
+          float n2 = sin(p2.x + cos(p2.y * 1.2)) * cos(p2.y + sin(p2.x * 1.1));
+          float n3 = sin(p3.x * 1.1) * cos(p3.y * 1.1);
+          float leafNoise = (n1 * 0.50 + n2 * 0.35 + n3 * 0.15) * 0.5 + 0.5;
+          float threshold = 0.64 - band * 0.38;
+          float sharpness = 0.26;
+          return smoothstep(threshold - sharpness * 0.5, threshold + sharpness * 0.5, leafNoise);
+        }
+      ` + shader.fragmentShader;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float kLight = getKomorebi(vKelpWorldPos.xz + vec2(0.81, 0.87), uTime);
+        // Translucent kelp subsurface glow: upper fronds closer to water surface catch golden amber light
+        float subsurface = smoothstep(0.25, 0.95, vKelpHeight) * 0.32;
+        vec3 warmSunKelp = vec3(1.18, 1.12, 0.82) + vec3(0.08, 0.12, 0.02) * subsurface;
+        vec3 coolShadeKelp = vec3(0.66, 0.76, 0.82);
+        diffuseColor.rgb *= mix(coolShadeKelp, warmSunKelp, kLight);
+        `
+      );
+    };
+    return mat;
+  }, []);
+
+  // 5. Soft Shadow Textures & Contact Shadows
   const shadowTexture = useMemo(() => getSoftShadowTexture(), []);
 
   // Frame Update: Animated Voronoi Caustics, Plant Sway & Player Seabed Shadow Tracking
@@ -731,9 +959,12 @@ export function SubmergedSeabed({ playerRef }) {
       bedMatRef.current.uniforms.uTime.value += dt;
     }
 
-    // 2. Wave current time update for GPU underwater fountain grass & rocks
+    // 2. Wave current time update for GPU underwater fountain grass, kelp & rocks
     if (rosetteMat.userData.shader) {
       rosetteMat.userData.shader.uniforms.uTime.value += dt;
+    }
+    if (kelpMat.userData.shader) {
+      kelpMat.userData.shader.uniforms.uTime.value += dt;
     }
     if (stoneMat.userData.shader) {
       stoneMat.userData.shader.uniforms.uTime.value += dt;
@@ -754,6 +985,23 @@ export function SubmergedSeabed({ playerRef }) {
         plantsMeshRef.current.setMatrixAt(i, dummy.matrix);
       }
       plantsMeshRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    // Gentle Current Sway on kelp bases in sparse regions
+    if (kelpMeshRef.current) {
+      for (let i = 0; i < kelpInstances.length; i++) {
+        const k = kelpInstances[i];
+        const swayX = Math.sin(t * 0.92 + k.phase + k.x * 0.22) * 0.040;
+        const swayZ = Math.cos(t * 0.78 + k.phase + k.z * 0.22) * 0.040;
+
+        dummy.position.set(k.x, k.y, k.z);
+        dummy.rotation.set(swayX, k.rotY, swayZ);
+        dummy.scale.set(k.scale, k.scale, k.scale);
+        dummy.updateMatrix();
+
+        kelpMeshRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      kelpMeshRef.current.instanceMatrix.needsUpdate = true;
     }
 
     // 3. Project Player Shadow Directly onto the y = -0.54 Seabed
@@ -804,6 +1052,13 @@ export function SubmergedSeabed({ playerRef }) {
       <instancedMesh
         ref={plantsMeshRef}
         args={[rosetteGeo, rosetteMat, plantInstances.length]}
+        frustumCulled={false}
+      />
+
+      {/* 4. Underwater Sinuous Ribbon Kelp in Sparse Open-Water Regions */}
+      <instancedMesh
+        ref={kelpMeshRef}
+        args={[kelpGeo, kelpMat, kelpInstances.length]}
         frustumCulled={false}
       />
 
