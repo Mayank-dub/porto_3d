@@ -12,239 +12,371 @@ function getBedElevation(x, z) {
 }
 
 // -------------------------------------------------------------
-// 1. High-Definition Studio Ghibli Fish Geometry
-// Features: Plump drop belly, operculum gill slit, rounded lips,
-// 3D white/dark eyes, fluted fan tail, spined dorsal & flared paddle fins
+// 1. Realistic Hydrodynamic Streamline Fish Anatomy Geometry
+// Features: Smooth fusiform body with pear-shaped lateral compression,
+// organic drop belly with keel, bilobed forked tail fan, scalloped arched dorsal fin,
+// cambered paddle pectoral fins, pelvic/anal fins, and smoothly nested eyes.
 // -------------------------------------------------------------
-function createGhibliFishGeometry() {
-  const parts = [];
+function createSmoothFishBody() {
+  const rings = 22;
+  const segments = 18;
+  const vertices = [];
+  const colors = [];
 
-  // 1. Plump Rounded-Belly Body with Operculum Gill Crease
-  const bodyGeo = new THREE.SphereGeometry(0.062, 14, 12);
-  const pos = bodyGeo.attributes.position;
+  const getProfile = (s) => {
+    const z = 0.095 - s * 0.230;
 
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i);
-    let y = pos.getY(i);
-    let z = pos.getZ(i);
-
-    const zNorm = z / 0.062;
-
-    if (z < 0) {
-      z *= 2.1;
-      const taper = 1.0 - Math.pow(Math.abs(zNorm), 1.4) * 0.72;
-      x *= Math.max(0.25, taper);
-      y *= Math.max(0.28, taper);
+    let w;
+    if (s < 0.18) {
+      w = 0.009 + (s / 0.18) * 0.027;
+    } else if (s < 0.48) {
+      const t = (s - 0.18) / 0.30;
+      w = 0.036 + Math.sin(t * Math.PI) * 0.007;
     } else {
-      z *= 1.35;
-      x *= 0.92;
-      // Operculum / gill slit indentation around z ≈ 0.012 to 0.032
-      if (z > 0.012 && z < 0.034 && Math.abs(x) > 0.032) {
-        x *= 0.94;
+      const t = (s - 0.48) / 0.52;
+      w = 0.036 * (1.0 - Math.pow(t, 1.25) * 0.86);
+    }
+
+    let hTop, hBottom;
+    if (s < 0.20) {
+      const t = s / 0.20;
+      hTop = 0.006 + t * 0.024;
+      hBottom = 0.006 + t * 0.026;
+    } else if (s < 0.55) {
+      const t = (s - 0.20) / 0.35;
+      hTop = 0.030 + Math.sin(t * Math.PI * 0.85) * 0.009;
+      hBottom = 0.032 + Math.sin(t * Math.PI) * 0.025;
+    } else {
+      const t = (s - 0.55) / 0.45;
+      hTop = 0.032 * (1.0 - t * 0.65);
+      hBottom = 0.042 * (1.0 - t * 0.76);
+    }
+
+    const yCenter = (hTop - hBottom) * 0.32;
+    return { z, w, hTop, hBottom, yCenter };
+  };
+
+  const getPoint = (p, a) => {
+    const cosA = Math.cos(a);
+    const sinA = Math.sin(a);
+    const x = cosA * p.w * 0.82;
+    const yRad = sinA >= 0 ? p.hTop : p.hBottom;
+    const y = sinA * yRad + p.yCenter;
+    return [x, y, p.z];
+  };
+
+  const pushTri = (vA, vB, vC) => {
+    vertices.push(...vA, ...vB, ...vC);
+    [vA, vB, vC].forEach((v) => {
+      const isBelly = v[1] < -0.012;
+      const factor = isBelly ? 0.85 : 1.0;
+      colors.push(factor, factor * 1.02, factor * 1.06);
+    });
+  };
+
+  for (let r = 0; r < rings - 1; r++) {
+    const s0 = r / (rings - 1);
+    const s1 = (r + 1) / (rings - 1);
+    const p0 = getProfile(s0);
+    const p1 = getProfile(s1);
+
+    for (let j = 0; j < segments; j++) {
+      const a0 = (j / segments) * Math.PI * 2;
+      const a1 = ((j + 1) / segments) * Math.PI * 2;
+
+      const pt00 = getPoint(p0, a0);
+      const pt01 = getPoint(p0, a1);
+      const pt10 = getPoint(p1, a0);
+      const pt11 = getPoint(p1, a1);
+
+      pushTri(pt00, pt10, pt11);
+      pushTri(pt00, pt11, pt01);
+    }
+  }
+
+  // Soft rounded snout closure at mouth
+  const snoutCenter = [0.0, -0.002, 0.098];
+  const pMouth = getProfile(0);
+  for (let j = 0; j < segments; j++) {
+    const a0 = (j / segments) * Math.PI * 2;
+    const a1 = ((j + 1) / segments) * Math.PI * 2;
+    pushTri(snoutCenter, getPoint(pMouth, a1), getPoint(pMouth, a0));
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geo.computeVertexNormals();
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return geo;
+}
+
+function createSmoothCaudalFin() {
+  const vertices = [];
+  const colors = [];
+  const rays = 14;
+  const spans = 7;
+
+  for (let sp = 0; sp < spans; sp++) {
+    const t0 = sp / spans;
+    const t1 = (sp + 1) / spans;
+
+    for (let r = 0; r < rays; r++) {
+      const u0 = r / (rays - 1);
+      const u1 = (r + 1) / (rays - 1);
+
+      const getFinPoint = (t, u) => {
+        const lobeReach = 1.0 + Math.pow(Math.abs(u - 0.5) * 2.0, 1.35) * 0.32;
+        const z = -0.132 - t * 0.138 * lobeReach;
+        const flare = 0.016 + Math.pow(t, 1.15) * 0.154;
+        const y = (u - 0.5) * flare;
+        const x = Math.sin((u - 0.5) * Math.PI) * 0.0035 * Math.sin(t * Math.PI);
+        return [x, y, z];
+      };
+
+      const p00 = getFinPoint(t0, u0);
+      const p01 = getFinPoint(t0, u1);
+      const p10 = getFinPoint(t1, u0);
+      const p11 = getFinPoint(t1, u1);
+
+      const pushTri = (vA, vB, vC) => {
+        vertices.push(...vA, ...vB, ...vC);
+        [vA, vB, vC].forEach((v) => {
+          const distToTip = (-v[2] - 0.132) / 0.145;
+          const factor = 0.95 + Math.pow(Math.max(0, distToTip), 1.4) * 0.60;
+          colors.push(factor, factor, factor * 1.05);
+        });
+      };
+
+      // Double-sided caudal fan
+      pushTri(p00, p10, p11);
+      pushTri(p00, p11, p01);
+      pushTri(p00, p11, p10);
+      pushTri(p00, p01, p11);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geo.computeVertexNormals();
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return geo;
+}
+
+function createSmoothDorsalFin() {
+  const vertices = [];
+  const colors = [];
+  const spans = 12;
+
+  for (let s = 0; s < spans; s++) {
+    const t0 = s / spans;
+    const t1 = (s + 1) / spans;
+
+    const z0 = 0.038 - t0 * 0.115;
+    const z1 = 0.038 - t1 * 0.115;
+
+    const baseY0 = 0.032 - Math.pow(t0, 1.4) * 0.012;
+    const baseY1 = 0.032 - Math.pow(t1, 1.4) * 0.012;
+
+    const h0 = Math.sin(t0 * Math.PI * 0.82 + 0.18) * 0.046;
+    const h1 = Math.sin(t1 * Math.PI * 0.82 + 0.18) * 0.046;
+
+    const p0_base = [0.0, baseY0, z0];
+    const p0_tip  = [0.0008, baseY0 + h0, z0 - 0.012];
+    const p1_base = [0.0, baseY1, z1];
+    const p1_tip  = [-0.0008, baseY1 + h1, z1 - 0.012];
+
+    const pushTri = (vA, vB, vC) => {
+      vertices.push(...vA, ...vB, ...vC);
+      [vA, vB, vC].forEach((v) => {
+        const factor = v[1] > 0.050 ? 1.42 : 0.98;
+        colors.push(factor, factor, factor * 1.05);
+      });
+    };
+
+    pushTri(p0_base, p0_tip, p1_tip);
+    pushTri(p0_base, p1_tip, p1_base);
+    pushTri(p0_base, p1_tip, p0_tip);
+    pushTri(p0_base, p1_base, p1_tip);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geo.computeVertexNormals();
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return geo;
+}
+
+function createSmoothPectoralFins() {
+  const vertices = [];
+  const colors = [];
+
+  [-1, 1].forEach((side) => {
+    const rays = 8;
+    const spans = 5;
+
+    for (let sp = 0; sp < spans; sp++) {
+      const t0 = sp / spans;
+      const t1 = (sp + 1) / spans;
+
+      for (let r = 0; r < rays; r++) {
+        const u0 = r / (rays - 1);
+        const u1 = (r + 1) / (rays - 1);
+
+        const getPoint = (t, u) => {
+          const baseX = side * 0.035;
+          const baseY = -0.010;
+          const baseZ = 0.042;
+
+          const reach = Math.pow(t, 1.1) * 0.080;
+          const x = baseX + side * (reach * Math.cos(u * 0.65 - 0.18) + u * 0.012);
+          const z = baseZ - reach * Math.sin(0.85 + u * 0.5) - t * 0.040;
+          const y = baseY - Math.pow(t, 1.3) * 0.016 - Math.sin(u * Math.PI) * 0.005;
+
+          return [x, y, z];
+        };
+
+        const p00 = getPoint(t0, u0);
+        const p01 = getPoint(t0, u1);
+        const p10 = getPoint(t1, u0);
+        const p11 = getPoint(t1, u1);
+
+        const pushTri = (vA, vB, vC) => {
+          vertices.push(...vA, ...vB, ...vC);
+          [vA, vB, vC].forEach((v) => {
+            const factor = Math.abs(v[0]) > 0.075 ? 1.40 : 0.98;
+            colors.push(factor, factor, factor * 1.05);
+          });
+        };
+
+        pushTri(p00, p10, p11);
+        pushTri(p00, p11, p01);
+        pushTri(p00, p11, p10);
+        pushTri(p00, p01, p11);
       }
     }
-
-    // Belly rounding: expand the lower half (y < 0) into a plump, rounded drop belly
-    if (y < 0) {
-      const midBelly = Math.max(0, 1.0 - Math.abs(zNorm - 0.2) * 1.1);
-      y *= (1.28 + midBelly * 0.42);
-    } else {
-      y *= 0.92;
-    }
-
-    x *= 0.78;
-    pos.setXYZ(i, x, y, z);
-  }
-  bodyGeo.computeVertexNormals();
-
-  const bodyNonIndexed = bodyGeo.toNonIndexed();
-  delete bodyNonIndexed.attributes.uv;
-
-  // Body vertex colors (neutral base 1.0, belly shaded in fragment shader)
-  const bodyColors = new Float32Array(bodyNonIndexed.attributes.position.count * 3);
-  const bodyPos = bodyNonIndexed.attributes.position;
-  for (let i = 0; i < bodyPos.count; i++) {
-    const y = bodyPos.getY(i);
-    const isBelly = y < -0.015;
-    const factor = isBelly ? 0.82 : 1.0;
-    bodyColors[i * 3]     = factor;
-    bodyColors[i * 3 + 1] = factor * 1.02;
-    bodyColors[i * 3 + 2] = factor * 1.08;
-  }
-  bodyNonIndexed.setAttribute('color', new THREE.BufferAttribute(bodyColors, 3));
-  parts.push(bodyNonIndexed);
-
-  // 2. Cute Rounded Ghibli Snout & Lips (+Z)
-  const lipGeo = new THREE.SphereGeometry(0.018, 8, 6).toNonIndexed();
-  delete lipGeo.attributes.uv;
-  lipGeo.scale(1.1, 0.65, 0.8);
-  lipGeo.translate(0.0, -0.010, 0.082);
-  const lipColors = new Float32Array(lipGeo.attributes.position.count * 3);
-  for (let i = 0; i < lipColors.length; i += 3) {
-    lipColors[i] = 1.15; lipColors[i + 1] = 1.10; lipColors[i + 2] = 1.05;
-  }
-  lipGeo.setAttribute('color', new THREE.BufferAttribute(lipColors, 3));
-  parts.push(lipGeo);
-
-  // 3. Expressive 3D Ghibli Eyes on Sides of Head
-  // Sclera (White eye dome) & Dark Pupils
-  [-1, 1].forEach((side) => {
-    const sclera = new THREE.SphereGeometry(0.014, 8, 8).toNonIndexed();
-    delete sclera.attributes.uv;
-    sclera.scale(0.65, 1.0, 1.0);
-    sclera.translate(side * 0.046, 0.020, 0.052);
-    const scleraColors = new Float32Array(sclera.attributes.position.count * 3);
-    for (let i = 0; i < scleraColors.length; i += 3) {
-      scleraColors[i] = 2.0; scleraColors[i + 1] = 2.0; scleraColors[i + 2] = 2.0; // bright white eye
-    }
-    sclera.setAttribute('color', new THREE.BufferAttribute(scleraColors, 3));
-    parts.push(sclera);
-
-    // Dark Pupil with Ghibli iris contrast
-    const pupil = new THREE.SphereGeometry(0.0085, 6, 6).toNonIndexed();
-    delete pupil.attributes.uv;
-    pupil.scale(0.65, 1.0, 1.0);
-    pupil.translate(side * 0.053, 0.020, 0.054);
-    const pupilColors = new Float32Array(pupil.attributes.position.count * 3);
-    for (let i = 0; i < pupilColors.length; i += 3) {
-      pupilColors[i] = 0.06; pupilColors[i + 1] = 0.06; pupilColors[i + 2] = 0.08; // deep dark pupil
-    }
-    pupil.setAttribute('color', new THREE.BufferAttribute(pupilColors, 3));
-    parts.push(pupil);
   });
 
-  // 4. Multi-Ray Fluted Flowing Fan Tail Fin at -Z
-  // Sculpted with 4 fluted lobes and pearlescent trailing tips
-  const tailGeo = new THREE.BufferGeometry();
-  const tailVerts = new Float32Array([
-    // Ray 1 (Upper dorsal lobe)
-    0.0, 0.005, -0.11,
-    0.024, 0.082, -0.22,
-    0.008, 0.048, -0.24,
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geo.computeVertexNormals();
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return geo;
+}
 
-    0.0, 0.005, -0.11,
-    -0.024, 0.082, -0.22,
-    -0.008, 0.048, -0.24,
+function createSmoothPelvicAndAnalFins() {
+  const vertices = [];
+  const colors = [];
 
-    // Ray 2 (Upper-mid lobe)
-    0.0, 0.002, -0.11,
-    0.016, 0.046, -0.24,
-    0.0, 0.018, -0.26,
+  // 1. Paired Pelvic Fins under belly flanks
+  [-1, 1].forEach((side) => {
+    const spans = 4;
+    for (let s = 0; s < spans; s++) {
+      const t0 = s / spans;
+      const t1 = (s + 1) / spans;
 
-    0.0, 0.002, -0.11,
-    -0.016, 0.046, -0.24,
-    0.0, 0.018, -0.26,
+      const p0_base = [side * 0.022, -0.046 - t0 * 0.006, -0.015 - t0 * 0.025];
+      const p1_base = [side * 0.022, -0.046 - t1 * 0.006, -0.015 - t1 * 0.025];
+      const p0_tip  = [side * (0.024 + t0 * 0.032), -0.050 - t0 * 0.030, -0.020 - t0 * 0.035];
+      const p1_tip  = [side * (0.024 + t1 * 0.032), -0.050 - t1 * 0.030, -0.020 - t1 * 0.035];
 
-    // Ray 3 (Lower-mid lobe)
-    0.0, -0.002, -0.11,
-    0.0, 0.018, -0.26,
-    0.018, -0.038, -0.24,
+      const pushTri = (vA, vB, vC) => {
+        vertices.push(...vA, ...vB, ...vC);
+        [vA, vB, vC].forEach(() => colors.push(1.15, 1.15, 1.20));
+      };
 
-    0.0, -0.002, -0.11,
-    0.0, 0.018, -0.26,
-    -0.018, -0.038, -0.24,
+      pushTri(p0_base, p0_tip, p1_tip);
+      pushTri(p0_base, p1_tip, p1_base);
+      pushTri(p0_base, p1_tip, p0_tip);
+      pushTri(p0_base, p1_base, p1_tip);
+    }
+  });
 
-    // Ray 4 (Lower ventral lobe)
-    0.0, -0.005, -0.11,
-    0.022, -0.074, -0.22,
-    0.0, -0.015, -0.13,
+  // 2. Ventral Anal Fin along the lower keel toward caudal peduncle
+  const analSpans = 6;
+  for (let s = 0; s < analSpans; s++) {
+    const t0 = s / analSpans;
+    const t1 = (s + 1) / analSpans;
 
-    0.0, -0.005, -0.11,
-    -0.022, -0.074, -0.22,
-    0.0, -0.015, -0.13,
-  ]);
-  tailGeo.setAttribute('position', new THREE.BufferAttribute(tailVerts, 3));
-  tailGeo.computeVertexNormals();
+    const z0 = -0.065 - t0 * 0.055;
+    const z1 = -0.065 - t1 * 0.055;
 
-  const tailColors = new Float32Array(tailVerts.length);
-  for (let i = 0; i < tailColors.length; i += 9) {
-    tailColors[i] = 0.95; tailColors[i + 1] = 0.95; tailColors[i + 2] = 0.95;
-    // Radiant pearlescent fin tips
-    tailColors[i + 3] = 1.45; tailColors[i + 4] = 1.45; tailColors[i + 5] = 1.45;
-    tailColors[i + 6] = 1.35; tailColors[i + 7] = 1.35; tailColors[i + 8] = 1.35;
+    const baseY0 = -0.035 + t0 * 0.015;
+    const baseY1 = -0.035 + t1 * 0.015;
+
+    const h0 = Math.sin(t0 * Math.PI) * 0.024;
+    const h1 = Math.sin(t1 * Math.PI) * 0.024;
+
+    const p0_base = [0.0, baseY0, z0];
+    const p1_base = [0.0, baseY1, z1];
+    const p0_tip  = [0.0006, baseY0 - h0, z0 - 0.010];
+    const p1_tip  = [-0.0006, baseY1 - h1, z1 - 0.010];
+
+    const pushTri = (vA, vB, vC) => {
+      vertices.push(...vA, ...vB, ...vC);
+      [vA, vB, vC].forEach(() => colors.push(1.12, 1.12, 1.16));
+    };
+
+    pushTri(p0_base, p0_tip, p1_tip);
+    pushTri(p0_base, p1_tip, p1_base);
+    pushTri(p0_base, p1_tip, p0_tip);
+    pushTri(p0_base, p1_base, p1_tip);
   }
-  tailGeo.setAttribute('color', new THREE.BufferAttribute(tailColors, 3));
-  parts.push(tailGeo);
 
-  // 5. Arched Multi-Segment Dorsal Fin on back (+Y) with leading spine
-  const dorsalGeo = new THREE.BufferGeometry();
-  const dorsalVerts = new Float32Array([
-    // Front spine
-    0.0, 0.044, 0.035,
-    0.004, 0.102, -0.025,
-    0.0, 0.040, -0.020,
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geo.computeVertexNormals();
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return geo;
+}
 
-    0.0, 0.044, 0.035,
-    -0.004, 0.102, -0.025,
-    0.0, 0.040, -0.020,
+function createRealisticEyes() {
+  const eyeParts = [];
+  [-1, 1].forEach((side) => {
+    // Sclera cornea dome
+    const sclera = new THREE.SphereGeometry(0.013, 12, 10).toNonIndexed();
+    delete sclera.attributes.uv;
+    sclera.scale(0.55, 0.95, 0.95);
+    sclera.translate(side * 0.038, 0.015, 0.052);
+    const scleraColors = new Float32Array(sclera.attributes.position.count * 3);
+    for (let i = 0; i < scleraColors.length; i += 3) {
+      scleraColors[i] = 2.0; scleraColors[i + 1] = 2.0; scleraColors[i + 2] = 2.0;
+    }
+    sclera.setAttribute('color', new THREE.BufferAttribute(scleraColors, 3));
+    eyeParts.push(sclera);
 
-    // Trailing sail
-    0.0, 0.040, -0.020,
-    0.004, 0.102, -0.025,
-    0.0, 0.032, -0.085,
+    // Dark Pupil with iris contrast
+    const pupil = new THREE.SphereGeometry(0.008, 10, 8).toNonIndexed();
+    delete pupil.attributes.uv;
+    pupil.scale(0.55, 0.95, 0.95);
+    pupil.translate(side * 0.043, 0.015, 0.053);
+    const pupilColors = new Float32Array(pupil.attributes.position.count * 3);
+    for (let i = 0; i < pupilColors.length; i += 3) {
+      pupilColors[i] = 0.05; pupilColors[i + 1] = 0.05; pupilColors[i + 2] = 0.07;
+    }
+    pupil.setAttribute('color', new THREE.BufferAttribute(pupilColors, 3));
+    eyeParts.push(pupil);
+  });
 
-    0.0, 0.040, -0.020,
-    -0.004, 0.102, -0.025,
-    0.0, 0.032, -0.085,
-  ]);
-  dorsalGeo.setAttribute('position', new THREE.BufferAttribute(dorsalVerts, 3));
-  dorsalGeo.computeVertexNormals();
+  const merged = mergeGeometries(eyeParts, false);
+  eyeParts.forEach((p) => p.dispose());
+  return merged;
+}
 
-  const dorsalColors = new Float32Array(dorsalVerts.length);
-  for (let i = 0; i < dorsalColors.length; i += 9) {
-    dorsalColors[i] = 0.95; dorsalColors[i + 1] = 0.95; dorsalColors[i + 2] = 0.95;
-    dorsalColors[i + 3] = 1.42; dorsalColors[i + 4] = 1.42; dorsalColors[i + 5] = 1.42;
-    dorsalColors[i + 6] = 0.95; dorsalColors[i + 7] = 0.95; dorsalColors[i + 8] = 0.95;
-  }
-  dorsalGeo.setAttribute('color', new THREE.BufferAttribute(dorsalColors, 3));
-  parts.push(dorsalGeo);
+function createGhibliFishGeometry() {
+  const body = createSmoothFishBody();
+  const tail = createSmoothCaudalFin();
+  const dorsal = createSmoothDorsalFin();
+  const pectorals = createSmoothPectoralFins();
+  const pelvicAnal = createSmoothPelvicAndAnalFins();
+  const eyes = createRealisticEyes();
 
-  // 6. Sculpted Flared Pectoral Side Fins with 2 ray facets each & Pelvic Fins
-  const finGeo = new THREE.BufferGeometry();
-  const finVerts = new Float32Array([
-    // Right pectoral leading ray (spreads out to x = +0.124m)
-    0.035, -0.012, 0.045,
-    0.124, -0.022, -0.010,
-    0.075, -0.018, -0.025,
-
-    // Right pectoral trailing ray
-    0.035, -0.012, 0.045,
-    0.075, -0.018, -0.025,
-    0.030, -0.016, -0.045,
-
-    // Left pectoral leading ray (spreads out to x = -0.124m)
-    -0.035, -0.012, 0.045,
-    -0.124, -0.022, -0.010,
-    -0.075, -0.018, -0.025,
-
-    // Left pectoral trailing ray
-    -0.035, -0.012, 0.045,
-    -0.075, -0.018, -0.025,
-    -0.030, -0.016, -0.045,
-
-    // Right pelvic fin (under belly)
-    0.022, -0.052, -0.01,
-    0.062, -0.078, -0.06,
-    0.016, -0.046, -0.065,
-
-    // Left pelvic fin (under belly)
-    -0.022, -0.052, -0.01,
-    -0.062, -0.078, -0.06,
-    -0.016, -0.046, -0.065,
-  ]);
-  finGeo.setAttribute('position', new THREE.BufferAttribute(finVerts, 3));
-  finGeo.computeVertexNormals();
-
-  const finColors = new Float32Array(finVerts.length);
-  for (let i = 0; i < finColors.length; i += 9) {
-    finColors[i] = 0.95; finColors[i + 1] = 0.95; finColors[i + 2] = 0.95;
-    finColors[i + 3] = 1.45; finColors[i + 4] = 1.45; finColors[i + 5] = 1.45;
-    finColors[i + 6] = 1.15; finColors[i + 7] = 1.15; finColors[i + 8] = 1.15;
-  }
-  finGeo.setAttribute('color', new THREE.BufferAttribute(finColors, 3));
-  parts.push(finGeo);
-
-  const merged = mergeGeometries(parts, false);
+  const merged = mergeGeometries([body, tail, dorsal, pectorals, pelvicAnal, eyes], false);
+  body.dispose();
+  tail.dispose();
+  dorsal.dispose();
+  pectorals.dispose();
+  pelvicAnal.dispose();
+  eyes.dispose();
   merged.computeVertexNormals();
   return merged;
 }
@@ -364,6 +496,41 @@ export function GlowingFishSchools() {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = { value: 0 };
       mat.userData.shader = shader;
+
+      // Realistic GPU Vertex-Shader Carangiform Traveling Wave & Fin Flutter
+      shader.vertexShader = `
+        uniform float uTime;
+      ` + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        // Longitudinal spine progression: 0.0 at snout (+0.095m) to 1.0 at tail fin tip (-0.270m)
+        float sProg = clamp((0.080 - position.z) / 0.340, 0.0, 1.0);
+
+        // Carangiform / Subcarangiform amplitude envelope:
+        // Head stays nearly steady; body flexes with fluid muscular power toward caudal fin
+        float spineAmp = pow(sProg, 1.75) * 0.044;
+
+        // Traveling serpentine propulsion wave traveling backward along the fish spine
+        float spinalWave = sin(uTime * 6.5 - position.z * 16.0);
+        float muscleHarmonic = sin(uTime * 13.0 - position.z * 32.0) * 0.12;
+        transformed.x += (spinalWave + muscleHarmonic) * spineAmp;
+
+        // Pectoral fin sculling flutter (vertices on the outer flanks near the gills)
+        if (abs(position.x) > 0.035 && position.z > -0.05 && position.z < 0.06) {
+          float finDist = clamp((abs(position.x) - 0.035) / 0.075, 0.0, 1.0);
+          float scull = sin(uTime * 9.2 + position.x * 14.0) * 0.010 * finDist;
+          transformed.y += scull;
+          transformed.z += scull * 0.35;
+        }
+
+        // Caudal fin vertical flutter & phase lag
+        if (position.z < -0.130) {
+          float tailSpan = clamp((-position.z - 0.130) / 0.140, 0.0, 1.0);
+          transformed.y += cos(uTime * 6.5 - position.z * 18.0) * 0.007 * tailSpan;
+        }
+        `
+      );
 
       // Restrict emissive radiance strictly to body and fin highlights (eyes and pupils do not glow)
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -525,27 +692,47 @@ export function GlowingFishSchools() {
       const cz = c.center[1] + Math.sin(cAngle) * c.radiusZ + Math.cos(cAngle * 2.0) * 0.35;
 
       // Tangent velocity vector for smooth swimming heading
-      const dtStep = 0.05;
+      const dtStep = 0.06;
       const nextAngle = (t + dtStep) * c.speed * f.speedMult;
       const ncx = c.center[0] + Math.cos(nextAngle) * c.radiusX + Math.sin(nextAngle * 2.0) * 0.45;
       const ncz = c.center[1] + Math.sin(nextAngle) * c.radiusZ + Math.cos(nextAngle * 2.0) * 0.35;
       const vx = ncx - cx;
       const vz = ncz - cz;
 
+      // Previous angle for smooth turn-rate calculation (authentic banking into curves)
+      const prevAngle = (t - dtStep) * c.speed * f.speedMult;
+      const pcx = c.center[0] + Math.cos(prevAngle) * c.radiusX + Math.sin(prevAngle * 2.0) * 0.45;
+      const pcz = c.center[1] + Math.sin(prevAngle) * c.radiusZ + Math.cos(prevAngle * 2.0) * 0.35;
+      const prevVx = cx - pcx;
+      const prevVz = cz - pcz;
+
+      // Current and previous headings
+      const heading = Math.atan2(vx, vz);
+      const prevHeading = Math.atan2(prevVx, prevVz);
+
+      let turnRate = heading - prevHeading;
+      while (turnRate > Math.PI) turnRate -= Math.PI * 2;
+      while (turnRate < -Math.PI) turnRate += Math.PI * 2;
+
+      // Realistic inward banking roll proportional to turn curvature
+      const bankRoll = -turnRate * 16.0 + Math.sin(t * 2.2 + f.phase) * 0.035;
+
+      // Vertical pitch angle following gentle ascent/descent
+      const vy = Math.cos(t * 1.1 + f.phase) * 0.016 * 1.1;
+      const speedHoriz = Math.hypot(vx, vz) || 0.001;
+      const pitchAngle = Math.atan2(-vy * dtStep, speedHoriz * 0.40);
+
+      // Subtle natural head glance (GPU vertex shader handles the full organic spinal wave)
+      const headGlance = Math.sin(t * 6.5 + f.phase) * 0.025;
+
       // 2. Position within the cloud
       const posX = cx + f.offsetX;
       const posZ = cz + f.offsetZ;
       const posY = c.baseDepth + f.offsetY + Math.sin(t * 1.1 + f.phase) * 0.016;
 
-      // 3. Relaxed, Graceful Swimming Dynamics:
-      // Tail-wiggling frequency (4.4 rad/s) & gentle banking roll (2.2 rad/s)
-      const heading = Math.atan2(vx, vz);
-      const yawWiggle = Math.sin(t * 4.4 + f.phase) * 0.15;
-      const rollBank = Math.sin(t * 2.2 + f.phase) * 0.06;
-
-      // Update 3D Plump Fish Body
+      // Update 3D Hydrodynamic Fish Body with 3D orientation (pitch, heading + glance, bank roll)
       dummy.position.set(posX, posY, posZ);
-      dummy.rotation.set(rollBank, heading + yawWiggle, 0);
+      dummy.rotation.set(pitchAngle, heading + headGlance, bankRoll);
       dummy.scale.set(f.scale, f.scale, f.scale);
       dummy.updateMatrix();
       fishMeshRef.current.setMatrixAt(i, dummy.matrix);
