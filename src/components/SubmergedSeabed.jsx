@@ -319,6 +319,28 @@ const ROCK_CLUSTERS = [
   { x: -1.2, z: -7.6, mainScale: 1.05, companionCount: 3, pebbleCount: 9 },  // North cluster
 ];
 
+// 7 Standalone Underwater Plant Thickets / Groves (decent distance from rock clusters & each other)
+const STANDALONE_PLANT_GROUPS = [
+  { id: 'grove-nw', x: -8.8, z: -2.6, radius: 0.95, plantCount: 7 }, // North-West meadow
+  { id: 'grove-sw', x: -5.6, z:  5.2, radius: 0.90, plantCount: 6 }, // South-West grove
+  { id: 'grove-s',  x:  0.6, z:  3.8, radius: 0.95, plantCount: 7 }, // South central meadow
+  { id: 'grove-e',  x:  7.8, z: -1.8, radius: 0.90, plantCount: 6 }, // East shallows thicket
+  { id: 'grove-ne', x:  3.2, z: -2.4, radius: 0.95, plantCount: 7 }, // North-East sunlit clearing
+  { id: 'grove-se', x:  8.2, z:  6.6, radius: 0.85, plantCount: 6 }, // South-East deep sanctuary
+  { id: 'grove-n',  x:  2.6, z: -8.5, radius: 0.90, plantCount: 6 }, // North twilight bed
+];
+
+// Helper: 3 Distinct Plant Size Tiers (Small: 0.58-0.68m, Medium: 0.96-1.08m, Big: 1.36-1.48m)
+function getPlantScale(sizeCategory, seed) {
+  if (sizeCategory === 'big') {
+    return 1.36 + (seed % 3) * 0.05; // Tall, mature fountain frond reaching near water surface
+  }
+  if (sizeCategory === 'medium') {
+    return 0.96 + (seed % 3) * 0.05; // Standard lush mid-depth fountain frond
+  }
+  return 0.58 + (seed % 3) * 0.05;   // Compact juvenile fountain ribbon near silt bed
+}
+
 // -------------------------------------------------------------
 // Main Submerged Seabed Component (y = -0.90)
 // -------------------------------------------------------------
@@ -516,27 +538,66 @@ export function SubmergedSeabed({ playerRef }) {
         });
       }
 
-      // E. Two-Layered Parabolic Fountain Plants PRESENT ONLY AROUND THE CLUSTERED ROCKS
+      // E. Two-Layered Parabolic Fountain Plants around the rock clusters (Small, Medium, Big)
       const plantsAroundCluster = 8;
+      const clusterSizePattern = ['big', 'medium', 'small', 'medium', 'small', 'big', 'medium', 'small'];
       for (let p = 0; p < plantsAroundCluster; p++) {
+        const sizeCategory = clusterSizePattern[p % clusterSizePattern.length];
+        const pScale = getPlantScale(sizeCategory, p + cIdx);
+
         const pAngle = (p / plantsAroundCluster) * Math.PI * 2 + (p % 2) * 0.18;
-        // Nestled immediately around the rock cluster perimeter (1.05m to 1.45m from center)
-        const pDist = 1.05 + (p % 3) * 0.20;
+        // Big plants anchor slightly closer to the boulder flanks, small plants nestled at the outer fringes
+        const baseDist = sizeCategory === 'big' ? 1.05 : sizeCategory === 'medium' ? 1.18 : 1.32;
+        const pDist = baseDist + (p % 2) * 0.15;
         const px = cx + Math.cos(pAngle) * pDist;
         const pz = cz + Math.sin(pAngle) * pDist;
         const py = getBedElevation(px, pz);
-        const pScale = 1.05 + (p % 2) * 0.18;
-        const rotY = pAngle + Math.PI / 2 + (p % 3) * 0.2;
-        const phase = p * 1.05 + cIdx * 0.8;
+        const rotY = pAngle + Math.PI / 2 + (p % 3) * 0.20;
+        const phase = p * 1.05 + cIdx * 0.80;
 
         plants.push({
           x: px,
           y: py,
           z: pz,
           scale: pScale,
+          sizeCategory,
           rotY,
           phase,
           color: plantPalette[(cIdx + p) % plantPalette.length],
+        });
+      }
+    });
+
+    // 2. Standalone Botanical Plant Groves across the pond floor (Decent spacing, Small/Medium/Big)
+    const groveSizePattern = ['big', 'medium', 'small', 'medium', 'small', 'big', 'small'];
+    STANDALONE_PLANT_GROUPS.forEach((grove, gIdx) => {
+      const gx = grove.x;
+      const gz = grove.z;
+      const count = grove.plantCount;
+
+      for (let p = 0; p < count; p++) {
+        const sizeCategory = groveSizePattern[p % groveSizePattern.length];
+        const pScale = getPlantScale(sizeCategory, p + gIdx * 2);
+
+        const pAngle = (p / count) * Math.PI * 2 + Math.sin(p * 1.9) * 0.35;
+        // Big plants anchor the core of the grove; small plants drift to the outer edges
+        const baseDist = sizeCategory === 'big' ? 0.30 : sizeCategory === 'medium' ? 0.55 : 0.85;
+        const pDist = (baseDist + (p % 2) * 0.18) * (grove.radius || 1.0);
+        const px = gx + Math.cos(pAngle) * pDist;
+        const pz = gz + Math.sin(pAngle) * pDist;
+        const py = getBedElevation(px, pz);
+        const rotY = pAngle + (p % 3) * 0.25;
+        const phase = p * 1.12 + gIdx * 1.35;
+
+        plants.push({
+          x: px,
+          y: py,
+          z: pz,
+          scale: pScale,
+          sizeCategory,
+          rotY,
+          phase,
+          color: plantPalette[(gIdx + p + 1) % plantPalette.length],
         });
       }
     });
@@ -739,7 +800,7 @@ export function SubmergedSeabed({ playerRef }) {
         frustumCulled={false}
       />
 
-      {/* 3. Two-Layered Parabolic Fountain Underwater Plants present ONLY around the clustered rocks */}
+      {/* 3. Two-Layered Parabolic Fountain Underwater Plants in 3 Sizes (Rock Clusters & Standalone Groves) */}
       <instancedMesh
         ref={plantsMeshRef}
         args={[rosetteGeo, rosetteMat, plantInstances.length]}
