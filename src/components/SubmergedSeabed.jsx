@@ -28,6 +28,9 @@ const bedVertexShader = /* glsl */ `
 
 const bedFragmentShader = /* glsl */ `
   uniform float uTime;
+  uniform vec2 uRockClusters[7];
+  uniform vec2 uShrines[8];
+  uniform vec2 uKelps[34];
   varying vec3 vWorldPos;
   varying vec3 vNormal;
 
@@ -205,11 +208,86 @@ const bedFragmentShader = /* glsl */ `
   }
 
   // -------------------------------------------------------------
+  // Geological Sedimentation & Pebble Spatial Distribution Density Field
+  // Calculates stone accumulation based on geological settling near:
+  // - 7 Clustered Rock Formations (talus fan / pebble aprons)
+  // - 8 Sacred Shrine Landmark Perimeters (Japanese tamajyari stone gravel)
+  // - 34 Underwater Kelp Clumps (holdfast pebble beds)
+  // - Organic meandering drift veins connecting features
+  // - Natural distance attenuation into the far deep expanse
+  // -------------------------------------------------------------
+  float getPebbleDensity(vec2 p) {
+    // 1. Proximity to rock clusters (7 clusters)
+    float minRockDist2 = 999.0;
+    for (int i = 0; i < 7; i++) {
+      vec2 d = p - uRockClusters[i];
+      minRockDist2 = min(minRockDist2, dot(d, d));
+    }
+    float dRock = sqrt(minRockDist2);
+
+    // 2. Proximity to shrines (8 shrines & landmark points)
+    float minShrineDist2 = 999.0;
+    for (int i = 0; i < 8; i++) {
+      vec2 d = p - uShrines[i];
+      minShrineDist2 = min(minShrineDist2, dot(d, d));
+    }
+    float dShrine = sqrt(minShrineDist2);
+
+    // 3. Proximity to kelps (34 kelp clumps)
+    float minKelpDist2 = 999.0;
+    for (int i = 0; i < 34; i++) {
+      vec2 d = p - uKelps[i];
+      minKelpDist2 = min(minKelpDist2, dot(d, d));
+    }
+    float dKelp = sqrt(minKelpDist2);
+
+    // High density apron around rock clusters (dense between 0m and 1.8m, fading by 4.5m)
+    float rockWeight = 1.0 - smoothstep(1.3, 4.5, dRock);
+
+    // High density apron around shrines (sacred river pebble perimeter)
+    float shrineWeight = 1.0 - smoothstep(1.5, 4.4, dShrine);
+
+    // Clustered holdfast pebbles around kelps (0m to 1.9m)
+    float kelpWeight = 1.0 - smoothstep(0.45, 1.95, dKelp);
+
+    // Meandering sediment drift channels across the pond bed
+    float driftNoise = sin(p.x * 0.38 + sin(p.y * 0.32) * 1.5) * cos(p.y * 0.34 + cos(p.x * 0.28) * 1.3) * 0.5 + 0.5;
+
+    // Distance attenuation: as we go far from the center into deep expanse, fade density
+    float distFromCenter = length(p);
+    float expanseFactor = 1.0 - smoothstep(13.0, 32.0, distFromCenter);
+
+    // Primary cluster density from major features
+    float structureDensity = max(rockWeight * 0.96, max(shrineWeight * 0.92, kelpWeight * 0.88));
+
+    // Natural connecting gravel drift between features
+    float driftGravel = driftNoise * 0.36 * expanseFactor;
+
+    // Minimal sporadic lone pebbles in open water
+    float sporadicBase = 0.12 * expanseFactor;
+
+    float totalDensity = max(structureDensity, max(driftGravel, sporadicBase));
+
+    // Low-frequency organic shape modulation to avoid artificial circles
+    float organicMask = 0.80 + 0.28 * sin(p.x * 0.72 + p.y * 0.65 + sin(p.x * 1.4) * 0.7);
+    totalDensity *= organicMask;
+
+    return clamp(totalDensity, 0.0, 1.0);
+  }
+
+  // -------------------------------------------------------------
   // Studio Ghibli Embedded River Pebbles & Gravel Generator
   // Generates organic smooth river-worn pebbles flush/semi-flush in the sediment
+  // Skips cells based on local density to create organic clusters, loose groups, and isolated stones
   // -------------------------------------------------------------
-  vec4 getRiverPebbles(vec2 p) {
-    vec2 gridP = p * 5.8; // ~15-20cm river stones
+  vec4 getRiverPebbles(vec2 p, float density) {
+    // 1. Gentle domain warping to break Cartesian grid alignment
+    vec2 warp = vec2(
+      sin(p.y * 1.55 + sin(p.x * 0.82) * 1.25) * 0.16,
+      cos(p.x * 1.42 + cos(p.y * 0.88) * 1.25) * 0.16
+    );
+    vec2 warpedP = p + warp;
+    vec2 gridP = warpedP * 5.8; // ~15-20cm river stones
     vec2 n = floor(gridP);
     vec2 f = fract(gridP);
 
@@ -221,7 +299,18 @@ const bedFragmentShader = /* glsl */ `
     for (int j = -1; j <= 1; j++) {
       for (int i = -1; i <= 1; i++) {
         vec2 g = vec2(float(i), float(j));
-        vec2 o = hash2(n + g);
+        vec2 cellId = n + g;
+        vec2 o = hash2(cellId);
+
+        // Spawn probability based on local density:
+        // High density (0.85-0.95): nearly every cell spawns a pebble (packed gravel bed)
+        // Mid density (0.35-0.55): loose groups & clusters with sandy gaps
+        // Low density (< 0.15): rare sporadic lone pebbles sitting in sand
+        float spawnSeed = hash2(cellId + vec2(13.7, 37.1)).x;
+        if (spawnSeed > density) {
+          continue; // Cell is empty sand
+        }
+
         vec2 center = 0.5 + 0.38 * (o - 0.5);
         vec2 diff = g + center - f;
 
@@ -229,7 +318,7 @@ const bedFragmentShader = /* glsl */ `
         float rot = o.x * 6.2831;
         float cosR = cos(rot), sinR = sin(rot);
         vec2 rDiff = vec2(diff.x * cosR - diff.y * sinR, diff.x * sinR + diff.y * cosR);
-        float aspect = 1.0 + o.y * 0.40;
+        float aspect = 1.0 + o.y * 0.45;
         rDiff.x *= aspect;
 
         float d = length(rDiff);
@@ -237,9 +326,13 @@ const bedFragmentShader = /* glsl */ `
           minD = d;
           minOffset = rDiff;
           pebbleSeed = o.x;
-          pebbleRadius = 0.18 + o.y * 0.16; // 0.18 to 0.34 in grid units
+          pebbleRadius = (0.17 + o.y * 0.15) * mix(0.80, 1.05, density);
         }
       }
+    }
+
+    if (minD > 4.0) {
+      return vec4(0.0); // No pebble in surrounding neighborhood
     }
 
     // Pebble mask with softly antialiased edge
@@ -256,8 +349,9 @@ const bedFragmentShader = /* glsl */ `
   }
 
   // Scattered fine pea-gravel (2-5cm tiny rounded pebbles between larger stones)
-  vec3 getPeaGravel(vec2 p) {
-    vec2 gridP = p * 16.0;
+  vec3 getPeaGravel(vec2 p, float density) {
+    vec2 warp = vec2(sin(p.y * 2.2) * 0.07, cos(p.x * 2.0) * 0.07);
+    vec2 gridP = (p + warp) * 16.0;
     vec2 n = floor(gridP);
     vec2 f = fract(gridP);
     float minD = 8.0;
@@ -266,7 +360,15 @@ const bedFragmentShader = /* glsl */ `
     for (int j = -1; j <= 1; j++) {
       for (int i = -1; i <= 1; i++) {
         vec2 g = vec2(float(i), float(j));
-        vec2 o = hash2(n + g);
+        vec2 cellId = n + g;
+        vec2 o = hash2(cellId);
+
+        // Pea-gravel spawns in proportion to density
+        float spawnSeed = hash2(cellId + vec2(41.3, 19.8)).y;
+        if (spawnSeed > density * 1.22) {
+          continue;
+        }
+
         vec2 center = 0.5 + 0.40 * (o - 0.5);
         vec2 diff = g + center - f;
         float d = length(diff);
@@ -276,7 +378,12 @@ const bedFragmentShader = /* glsl */ `
         }
       }
     }
-    float r = 0.14 + seed * 0.12;
+
+    if (minD > 4.0) {
+      return vec3(0.0);
+    }
+
+    float r = (0.13 + seed * 0.11) * clamp(density * 1.3, 0.4, 1.1);
     float mask = 1.0 - smoothstep(r - 0.04, r + 0.04, minD);
     return vec3(mask, minD / r, seed);
   }
@@ -284,6 +391,9 @@ const bedFragmentShader = /* glsl */ `
   void main() {
     vec2 p = vWorldPos.xz; // p.x = World X, p.y = World Z
     vec3 sunDir = normalize(vec3(-0.65, 0.72, -0.70));
+
+    // 0. Geological Sedimentation & Pebble Spatial Distribution Density Field:
+    float pebbleDensity = getPebbleDensity(p);
 
     // 1. Multi-Toned Granular Riverbed Sand Matrix:
     vec3 colDeepLoam     = vec3(0.185, 0.155, 0.125); // #2f2720 (deep silt channel loam)
@@ -319,8 +429,8 @@ const bedFragmentShader = /* glsl */ `
     baseSand += vec3(0.18, 0.15, 0.10) * (quartzSpeck * 0.40);
     baseSand -= vec3(0.08, 0.07, 0.06) * (basaltSpeck * 0.35);
 
-    // 3. Embedded River Pebbles & Stones (Varying Sizes, Shapes & Mineral Types):
-    vec4 pebble = getRiverPebbles(p);
+    // 3. Embedded River Pebbles & Stones (Clustered around Rocks, Shrines & Kelps, thinning in expanse):
+    vec4 pebble = getRiverPebbles(p, pebbleDensity);
     float pebbleMask = pebble.x;
     float pebbleDome = pebble.y;
     float pebbleSeed = pebble.z;
@@ -354,13 +464,17 @@ const bedFragmentShader = /* glsl */ `
     pebbleColor += vec3(pebbleBands);
 
     // 3D Pebble Dome Normal Lighting:
-    vec2 pGrid = fract(p * 5.8) - 0.5;
+    vec2 pWarp = vec2(
+      sin(p.y * 1.55 + sin(p.x * 0.82) * 1.25) * 0.16,
+      cos(p.x * 1.42 + cos(p.y * 0.88) * 1.25) * 0.16
+    );
+    vec2 pGrid = fract((p + pWarp) * 5.8) - 0.5;
     vec3 pebbleNormal = normalize(vNormal + vec3(-pGrid.x * 2.2, pebbleDome * 1.6, -pGrid.y * 2.2));
     float pebbleDiff = max(dot(pebbleNormal, sunDir), 0.0) * 0.38 + 0.65;
     pebbleColor *= pebbleDiff;
 
     // 4. Fine Scattered Pea-Gravel Layer:
-    vec3 peaGravel = getPeaGravel(p);
+    vec3 peaGravel = getPeaGravel(p, pebbleDensity);
     float gravelMask = peaGravel.x * (1.0 - pebbleMask); // only on sand, not on larger pebbles
     vec3 gravelColor = mix(colSlateGrey, colWarmQuartz, peaGravel.z) * 0.85;
 
@@ -726,6 +840,18 @@ const SPARSE_KELP_LOCATIONS = [
   { x: -0.9, z: -12.5 }
 ];
 
+// 8 Shrines & Landmark Positions for Sacred Japanese River Pebble & Gravel Clustering
+const SHRINE_LOCATIONS = [
+  { x: -9.0, z: -8.0 }, // About landmark shrine
+  { x:  9.0, z: -8.0 }, // Projects landmark shrine
+  { x: -9.0, z:  8.0 }, // Skills landmark shrine
+  { x:  9.0, z:  8.0 }, // Contact landmark shrine
+  { x: -10.0, z:  0.0 }, // West landmark beacon
+  { x:  10.0, z:  0.0 }, // East landmark beacon
+  { x:   0.0, z: -10.0 }, // North landmark beacon
+  { x:   0.0, z:  10.0 }, // South landmark beacon
+];
+
 // -------------------------------------------------------------
 // Main Submerged Seabed Component (y = -0.90)
 // -------------------------------------------------------------
@@ -752,11 +878,29 @@ export function SubmergedSeabed({ playerRef }) {
     return geo;
   }, []);
 
+  const rockPositions = useMemo(
+    () => ROCK_CLUSTERS.map((rc) => new THREE.Vector2(rc.x, rc.z)),
+    []
+  );
+
+  const shrinePositions = useMemo(
+    () => SHRINE_LOCATIONS.map((sh) => new THREE.Vector2(sh.x, sh.z)),
+    []
+  );
+
+  const kelpPositions = useMemo(
+    () => SPARSE_KELP_LOCATIONS.map((k) => new THREE.Vector2(k.x, k.z)),
+    []
+  );
+
   const bedUniforms = useMemo(
     () => ({
       uTime: { value: 0 },
+      uRockClusters: { value: rockPositions },
+      uShrines: { value: shrinePositions },
+      uKelps: { value: kelpPositions },
     }),
-    []
+    [rockPositions, shrinePositions, kelpPositions]
   );
 
   // 2. Clustered Rocks (Distinct stone clusters with central boulder & companion pebbles)
@@ -1079,6 +1223,48 @@ export function SubmergedSeabed({ playerRef }) {
         stones.push({
           matrix: dummy.matrix.clone(),
           color: stonePalette[(kIdx + p + 1) % stonePalette.length],
+        });
+      }
+    });
+
+    // 4. Smooth Japanese River Stones Clustered Around Landmark Shrines
+    const primaryShrines = [
+      { x: -9.0, z: -8.0 },
+      { x:  9.0, z: -8.0 },
+      { x: -9.0, z:  8.0 },
+      { x:  9.0, z:  8.0 },
+    ];
+
+    primaryShrines.forEach((shrine, sIdx) => {
+      const sx = shrine.x;
+      const sz = shrine.z;
+      const pebbleCount = 11;
+
+      for (let p = 0; p < pebbleCount; p++) {
+        const pAngle = (p / pebbleCount) * Math.PI * 2 + Math.sin(p * 1.8 + sIdx) * 0.45;
+        // Ring radius around shrine base: 1.35m to 2.10m
+        const pDist = 1.35 + (p % 3) * 0.25 + ((sIdx + p) % 2) * 0.15;
+        const px = sx + Math.cos(pAngle) * pDist;
+        const pz = sz + Math.sin(pAngle) * pDist;
+        const pScale = 0.13 + (p % 4) * 0.028;
+        const py = getBedElevation(px, pz) + pScale * 0.06;
+
+        dummy.position.set(px, py, pz);
+        dummy.rotation.set(
+          (p % 3) * 0.12,
+          (sIdx * 2.1 + p * 1.6) % (Math.PI * 2),
+          (p % 2) * 0.12
+        );
+        dummy.scale.set(
+          pScale * (1.20 + (p % 2) * 0.15),
+          pScale * 0.58,
+          pScale * (1.08 + (p % 3) * 0.12)
+        );
+        dummy.updateMatrix();
+
+        stones.push({
+          matrix: dummy.matrix.clone(),
+          color: stonePalette[(sIdx + p + 3) % stonePalette.length],
         });
       }
     });
@@ -1483,7 +1669,12 @@ export function SubmergedSeabed({ playerRef }) {
         [2.2, -2.0],
         [-2.2, 2.0],
         [2.2, 2.0],
-        // Shrines:
+        // 4 Primary Landmark Shrines:
+        [-9, -8],
+        [9, -8],
+        [-9, 8],
+        [9, 8],
+        // Cardinal Shrines:
         [-10, 0],
         [10, 0],
         [0, -10],
