@@ -204,19 +204,92 @@ const bedFragmentShader = /* glsl */ `
     return lightRefraction;
   }
 
+  // -------------------------------------------------------------
+  // Studio Ghibli Embedded River Pebbles & Gravel Generator
+  // Generates organic smooth river-worn pebbles flush/semi-flush in the sediment
+  // -------------------------------------------------------------
+  vec4 getRiverPebbles(vec2 p) {
+    vec2 gridP = p * 5.8; // ~15-20cm river stones
+    vec2 n = floor(gridP);
+    vec2 f = fract(gridP);
+
+    float minD = 8.0;
+    vec2 minOffset = vec2(0.0);
+    float pebbleSeed = 0.0;
+    float pebbleRadius = 0.0;
+
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 g = vec2(float(i), float(j));
+        vec2 o = hash2(n + g);
+        vec2 center = 0.5 + 0.38 * (o - 0.5);
+        vec2 diff = g + center - f;
+
+        // Oval river-worn stretching
+        float rot = o.x * 6.2831;
+        float cosR = cos(rot), sinR = sin(rot);
+        vec2 rDiff = vec2(diff.x * cosR - diff.y * sinR, diff.x * sinR + diff.y * cosR);
+        float aspect = 1.0 + o.y * 0.40;
+        rDiff.x *= aspect;
+
+        float d = length(rDiff);
+        if (d < minD) {
+          minD = d;
+          minOffset = rDiff;
+          pebbleSeed = o.x;
+          pebbleRadius = 0.18 + o.y * 0.16; // 0.18 to 0.34 in grid units
+        }
+      }
+    }
+
+    // Pebble mask with softly antialiased edge
+    float edgeWidth = 0.045;
+    float mask = 1.0 - smoothstep(pebbleRadius - edgeWidth, pebbleRadius + edgeWidth, minD);
+    // 3D dome profile (spherical cap)
+    float normalizedR = clamp(minD / pebbleRadius, 0.0, 1.0);
+    float dome = sqrt(max(0.0, 1.0 - normalizedR * normalizedR)) * mask;
+    // Dark crevice contact shadow right outside the pebble boundary
+    float crevice = smoothstep(pebbleRadius - 0.02, pebbleRadius + 0.08, minD) *
+                    (1.0 - smoothstep(pebbleRadius + 0.08, pebbleRadius + 0.22, minD));
+
+    return vec4(mask, dome, pebbleSeed, crevice);
+  }
+
+  // Scattered fine pea-gravel (2-5cm tiny rounded pebbles between larger stones)
+  vec3 getPeaGravel(vec2 p) {
+    vec2 gridP = p * 16.0;
+    vec2 n = floor(gridP);
+    vec2 f = fract(gridP);
+    float minD = 8.0;
+    float seed = 0.0;
+
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 g = vec2(float(i), float(j));
+        vec2 o = hash2(n + g);
+        vec2 center = 0.5 + 0.40 * (o - 0.5);
+        vec2 diff = g + center - f;
+        float d = length(diff);
+        if (d < minD) {
+          minD = d;
+          seed = o.x;
+        }
+      }
+    }
+    float r = 0.14 + seed * 0.12;
+    float mask = 1.0 - smoothstep(r - 0.04, r + 0.04, minD);
+    return vec3(mask, minD / r, seed);
+  }
+
   void main() {
     vec2 p = vWorldPos.xz; // p.x = World X, p.y = World Z
+    vec3 sunDir = normalize(vec3(-0.65, 0.72, -0.70));
 
-    // 1. Studio Ghibli rich earthy riverbed palette (neutral river silt / peat brown, no umbers):
-    vec3 colDeepBrown     = vec3(0.185, 0.160, 0.135); // #2f2922 (deep riverbed silt brown)
-    vec3 colWarmBrown     = vec3(0.245, 0.212, 0.180); // #3e362e (neutral riverbed silt brown)
-    vec3 colMediumBrown   = vec3(0.315, 0.275, 0.235); // #50463c (earthy riverbed brown)
-    vec3 colLightBrown    = vec3(0.385, 0.338, 0.290); // #62564a (soft silt sand ripple crests)
-
-    // Sandy micro-granularity & organic sand ripples
-    float sandNoise1 = hash2(floor(p * 30.0)).x;
-    float sandNoise2 = hash2(floor(p * 68.0)).y;
-    float sandGranules = (sandNoise1 * 0.6 + sandNoise2 * 0.4 - 0.5) * 0.08;
+    // 1. Multi-Toned Granular Riverbed Sand Matrix:
+    vec3 colDeepLoam     = vec3(0.185, 0.155, 0.125); // #2f2720 (deep silt channel loam)
+    vec3 colWarmSand     = vec3(0.320, 0.260, 0.195); // #524232 (warm golden-brown river sand)
+    vec3 colMediumSand   = vec3(0.395, 0.325, 0.245); // #65533e (coarse river sediment)
+    vec3 colPaleQuartz   = vec3(0.485, 0.405, 0.305); // #7c674e (sun-kissed quartz silt crests)
 
     // Fluid underwater sand ripples shaped by current undulations
     float sandRipples1 = sin(p.x * 2.2 + p.y * 1.8 + sin(p.x * 0.9 - p.y * 0.7) * 1.3);
@@ -226,58 +299,113 @@ const bedFragmentShader = /* glsl */ `
     // Broad riverbed silt and sand drift variegation
     float sandDrift = sin(p.x * 0.18 + p.y * 0.22 + sin(p.x * 0.45 - p.y * 0.35) * 1.2) * 0.5 + 0.5;
 
-    // Blend to maintain a rich, solid brown riverbed across the whole pond floor
-    vec3 sandyBed = mix(colDeepBrown, colWarmBrown, sandRipplePattern);
-    sandyBed = mix(sandyBed, colMediumBrown, sandDrift * 0.65);
-    sandyBed = mix(sandyBed, colLightBrown, pow(sandRipplePattern, 2.2) * 0.40);
-    vec3 baseColor = sandyBed + vec3(sandGranules * 0.025, sandGranules * 0.020, sandGranules * 0.016);
+    // Multi-tone base sand blend
+    vec3 baseSand = mix(colDeepLoam, colWarmSand, sandRipplePattern);
+    baseSand = mix(baseSand, colMediumSand, sandDrift * 0.65);
+    baseSand = mix(baseSand, colPaleQuartz, pow(sandRipplePattern, 2.0) * 0.45);
 
-    // Directional sun lighting preserving the deep brown body with softened brightness
-    vec3 sunDir = normalize(vec3(-0.65, 0.72, -0.70));
+    // 2. High-Fidelity Grainy Texture (Multi-Scale Mineral Sand Granules):
+    float grainCoarse = hash2(floor(p * 75.0)).x;
+    float grainMedium = hash2(floor(p * 150.0)).y;
+    float grainFine   = hash2(floor(p * 300.0)).x;
+    float grainComposite = (grainCoarse * 0.45 + grainMedium * 0.35 + grainFine * 0.20);
+
+    // Visible mineral speckling: sparkling quartz granules & dark basalt grains
+    float quartzSpeck = pow(smoothstep(0.70, 0.98, grainFine), 2.0);
+    float basaltSpeck = pow(smoothstep(0.30, 0.02, grainCoarse), 2.0);
+
+    // Coarse sandy modulation (distinct granular texture)
+    baseSand += vec3(0.08, 0.065, 0.045) * (grainComposite - 0.50);
+    baseSand += vec3(0.18, 0.15, 0.10) * (quartzSpeck * 0.40);
+    baseSand -= vec3(0.08, 0.07, 0.06) * (basaltSpeck * 0.35);
+
+    // 3. Embedded River Pebbles & Stones (Varying Sizes, Shapes & Mineral Types):
+    vec4 pebble = getRiverPebbles(p);
+    float pebbleMask = pebble.x;
+    float pebbleDome = pebble.y;
+    float pebbleSeed = pebble.z;
+    float pebbleCrevice = pebble.w;
+
+    // Rich multi-mineral pebble color palette:
+    vec3 colSlateGrey    = vec3(0.34, 0.37, 0.40); // blue-grey river slate
+    vec3 colWarmQuartz   = vec3(0.48, 0.41, 0.31); // golden river quartz stone
+    vec3 colDarkBasalt   = vec3(0.20, 0.18, 0.16); // dark volcanic/basalt pebble
+    vec3 colTerraClay    = vec3(0.42, 0.33, 0.26); // weathered terracotta pebble
+    vec3 colMossyJade    = vec3(0.29, 0.36, 0.27); // submerged river jade stone
+    vec3 colSiltStone    = vec3(0.40, 0.35, 0.30); // smooth silt pebble
+
+    vec3 pebbleColor;
+    if (pebbleSeed < 0.20) {
+      pebbleColor = colSlateGrey;
+    } else if (pebbleSeed < 0.40) {
+      pebbleColor = colWarmQuartz;
+    } else if (pebbleSeed < 0.60) {
+      pebbleColor = colDarkBasalt;
+    } else if (pebbleSeed < 0.80) {
+      pebbleColor = colTerraClay;
+    } else if (pebbleSeed < 0.92) {
+      pebbleColor = colMossyJade;
+    } else {
+      pebbleColor = colSiltStone;
+    }
+
+    // Concentric river-worn pebble banding & surface speckle
+    float pebbleBands = sin(pebbleDome * 16.0 + pebbleSeed * 10.0) * 0.05;
+    pebbleColor += vec3(pebbleBands);
+
+    // 3D Pebble Dome Normal Lighting:
+    vec2 pGrid = fract(p * 5.8) - 0.5;
+    vec3 pebbleNormal = normalize(vNormal + vec3(-pGrid.x * 2.2, pebbleDome * 1.6, -pGrid.y * 2.2));
+    float pebbleDiff = max(dot(pebbleNormal, sunDir), 0.0) * 0.38 + 0.65;
+    pebbleColor *= pebbleDiff;
+
+    // 4. Fine Scattered Pea-Gravel Layer:
+    vec3 peaGravel = getPeaGravel(p);
+    float gravelMask = peaGravel.x * (1.0 - pebbleMask); // only on sand, not on larger pebbles
+    vec3 gravelColor = mix(colSlateGrey, colWarmQuartz, peaGravel.z) * 0.85;
+
+    // Blend pebbles, pea-gravel, and crevice contact shadows onto the sand bed:
+    vec3 bedSurface = baseSand;
+    // Dark crevice shadow around pebble bases
+    bedSurface *= (1.0 - pebbleCrevice * 0.38);
+    // Composite pea-gravel
+    bedSurface = mix(bedSurface, gravelColor, gravelMask * 0.82);
+    // Composite main river pebbles
+    bedSurface = mix(bedSurface, pebbleColor, pebbleMask);
+
+    // Normal diffuse lighting on the bed
     float diff = max(dot(vNormal, sunDir), 0.0) * 0.16 + 0.76;
 
-    // 2. Studio Ghibli Komorebi (Dappled Canopy Light on Riverbed):
-    // Sunlight filtering through unseen overhead branches & leaves onto the submerged bed (y = -0.90)
+    // 5. Studio Ghibli Komorebi (Dappled Canopy Light on Riverbed):
     vec2 bedLightPos = p + vec2(0.81, 0.87);
     float komorebi = getKomorebi(bedLightPos, uTime);
 
-    // Alternating warm light and cool shade across the pond floor:
-    // A. Sunlit patches: warm golden sun-kissed silt sand
-    vec3 colSunlitSand = baseColor * 1.06 + vec3(0.06, 0.045, 0.015);
-    // B. Cool canopy shade bands: tranquil peat with subtle cool forest slate tint
+    // Alternating warm sun and cool canopy shade:
+    vec3 colSunlitBed = bedSurface * 1.08 + vec3(0.06, 0.045, 0.015);
     vec3 colCoolShade = vec3(0.18, 0.20, 0.23);
-    vec3 colShadedSand = mix(baseColor * 0.78, colCoolShade, 0.18);
+    vec3 colShadedBed = mix(bedSurface * 0.78, colCoolShade, 0.18);
+    vec3 bedColor = mix(colShadedBed, colSunlitBed, komorebi);
 
-    vec3 bedColor = mix(colShadedSand, colSunlitSand, komorebi);
-
-    // 3. Studio Ghibli Sunlight Refraction with Capillary Shimmer & Optical Jiggle:
-    // Delicate sunlight refraction ribbons shimmering and giggling across the pond floor
+    // 6. Studio Ghibli Sunlight Refraction with Capillary Shimmer & Optical Jiggle:
     vec3 refraction = getGhibliSunlightRefraction(p, uTime * 0.75);
 
-    // Sun exposure: upper-left sun direction concentrates refractive radiance
     float sunExposure = clamp((-p.x * 0.035 - p.y * 0.035) + 0.72, 0.50, 1.30);
-
-    // Reduced intensity: subtle, organic, elegant sunlight refraction ribbons
     float sunCausticIntensity = (0.22 + 0.78 * komorebi) * sunExposure;
     vec3 sunCausticGlow = refraction * (sunCausticIntensity * 0.20);
 
-    // Soft multiplicative bed warming
     float luma = dot(refraction, vec3(0.299, 0.587, 0.114));
     bedColor *= (1.0 + luma * 0.15 * komorebi);
 
-    // Subtle rhythmic ambient surge of the water column
     float ambientSurge = (sin(p.x * 0.45 + p.y * 0.40 - uTime * 0.55) * 0.5 + 0.5) * 0.04;
-
-    // Diffuse lighting: full golden diffuse in dappled sun, soft ambient in canopy shade
     float diffFactor = diff * (0.82 + 0.34 * komorebi);
 
-    // Composite final color: rich brown silt bed + delicately jiggling sunlight refraction
+    // Final Composite: Grainy & pebbly riverbed + dancing sunlight caustics
     vec3 color = bedColor * (diffFactor + ambientSurge) + sunCausticGlow;
 
     // Horizon fog fade to neutral riverbed silt
     float dist = length(p);
     float fogFactor = smoothstep(26.0, 46.0, dist);
-    vec3 fogColor = vec3(0.22, 0.19, 0.16); // neutral silt horizon fog
+    vec3 fogColor = vec3(0.22, 0.19, 0.16);
     color = mix(color, fogColor, fogFactor * 0.75);
 
     gl_FragColor = vec4(color, 1.0);
