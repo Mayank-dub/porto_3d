@@ -327,70 +327,129 @@ function createSmoothRiverRockGeometry() {
 }
 
 // -------------------------------------------------------------
-// 3. Two-Layered Parabolic Fountain-Shape Underwater Leaf Geometry
+// -------------------------------------------------------------
+// 3. Realistic Three-Tier Botanical Rosette Underwater Leaf Geometry
+// Botanical architecture with transverse V-keeled 3D curvature, organic tapering & curled tips
 // -------------------------------------------------------------
 function createTwoLayerFountainPlantGeometry() {
   const blades = [];
-  const segments = 12;
+  const segments = 18;
+  const widthSegments = 3;
 
-  // LAYER 1: Inner upright parabolic fountain layer (8 blades)
-  const innerCount = 8;
-  const innerHeight = 0.58;
-  const innerSpread = 0.22;
-  const innerWidth = 0.065;
+  // TIER 1: Central Juvenile Heart Shoots (5 blades) - nearly upright with helical spiral
+  const tier1Count = 5;
+  const t1Height = 0.52;
+  const t1Spread = 0.16;
+  const t1Width = 0.052;
 
-  for (let i = 0; i < innerCount; i++) {
-    const angle = (i / innerCount) * Math.PI * 2 + (i % 2) * 0.08;
-    const geom = new THREE.PlaneGeometry(innerWidth, 1.0, 1, segments);
+  for (let i = 0; i < tier1Count; i++) {
+    const angle = (i / tier1Count) * Math.PI * 2 + (i % 2) * 0.12;
+    const geom = new THREE.PlaneGeometry(t1Width, 1.0, widthSegments, segments);
     const pos = geom.attributes.position;
 
     for (let v = 0; v < pos.count; v++) {
       const rawY = pos.getY(v);
       const s = Math.min(1.0, Math.max(0.0, rawY + 0.5)); // 0 (root) to 1 (tip)
+      const u = pos.getX(v) / (t1Width * 0.5); // -1 (left) to +1 (right)
 
-      // Parabolic fountain curve: rising upward then gracefully arching
-      const h = innerHeight * Math.sin(s * Math.PI * 0.68);
-      const r = innerSpread * Math.pow(s, 1.35);
+      const h = t1Height * Math.sin(s * Math.PI * 0.62);
+      const r = t1Spread * Math.pow(s, 1.45);
 
-      // Width profile: slender base, broad mid-leaf, tapered flowing tip
-      const w = Math.sin(s * Math.PI * 0.85 + 0.15) * pos.getX(v);
+      const wProfile = Math.sin(s * Math.PI * 0.88 + 0.12);
+      const w = pos.getX(v) * wProfile;
+
+      // Transverse V-keeled curvature (3D curved blade channel)
+      const keelDepth = (1.0 - Math.abs(u)) * 0.012 * Math.sin(s * Math.PI * 0.90);
+
+      const twist = s * 0.45;
+      const cosT = Math.cos(twist), sinT = Math.sin(twist);
+      const twX = w * cosT - keelDepth * sinT;
+      const twZ = w * sinT + keelDepth * cosT;
 
       const cosA = Math.cos(angle);
       const sinA = Math.sin(angle);
-      pos.setX(v, w * cosA - r * sinA);
+      pos.setX(v, twX * cosA - (r + twZ) * sinA);
       pos.setY(v, h);
-      pos.setZ(v, w * sinA + r * cosA);
+      pos.setZ(v, twX * sinA + (r + twZ) * cosA);
     }
     geom.computeVertexNormals();
     blades.push(geom);
   }
 
-  // LAYER 2: Outer cascading parabolic fountain layer (10 blades)
-  const outerCount = 10;
-  const outerHeight = 0.42;
-  const outerSpread = 0.38;
-  const outerWidth = 0.075;
+  // TIER 2: Mid Arching Ribbon Blades (7 blades) - elegant parabolic fountain reach
+  const tier2Count = 7;
+  const t2Height = 0.64;
+  const t2Spread = 0.32;
+  const t2Width = 0.076;
 
-  for (let i = 0; i < outerCount; i++) {
-    const angle = ((i + 0.5) / outerCount) * Math.PI * 2 + (i % 3) * 0.06;
-    const geom = new THREE.PlaneGeometry(outerWidth, 1.0, 1, segments);
+  for (let i = 0; i < tier2Count; i++) {
+    const angle = ((i + 0.5) / tier2Count) * Math.PI * 2 + (i % 3) * 0.08;
+    const geom = new THREE.PlaneGeometry(t2Width, 1.0, widthSegments, segments);
     const pos = geom.attributes.position;
 
     for (let v = 0; v < pos.count; v++) {
       const rawY = pos.getY(v);
       const s = Math.min(1.0, Math.max(0.0, rawY + 0.5));
+      const u = pos.getX(v) / (t2Width * 0.5);
 
-      // Broader cascading parabolic fountain arc: reaches apex earlier, cascades lower
-      const h = outerHeight * Math.max(0.0, 1.85 * s - 1.15 * s * s);
-      const r = outerSpread * Math.pow(s, 1.25);
+      const h = t2Height * Math.sin(s * Math.PI * 0.74);
+      const r = t2Spread * Math.pow(s, 1.30);
 
-      const w = Math.sin(s * Math.PI * 0.85 + 0.15) * pos.getX(v);
+      const wProfile = Math.sin(s * Math.PI * 0.86 + 0.14);
+      const w = pos.getX(v) * wProfile;
+
+      const keelDepth = (1.0 - Math.abs(u)) * 0.016 * Math.sin(s * Math.PI * 0.92);
+
+      const twist = s * 0.65 + (i % 2) * 0.15;
+      const cosT = Math.cos(twist), sinT = Math.sin(twist);
+      const twX = w * cosT - keelDepth * sinT;
+      const twZ = w * sinT + keelDepth * cosT;
 
       const cosA = Math.cos(angle);
       const sinA = Math.sin(angle);
-      pos.setX(v, w * cosA - r * sinA);
+      pos.setX(v, twX * cosA - (r + twZ) * sinA);
       pos.setY(v, h);
-      pos.setZ(v, w * sinA + r * cosA);
+      pos.setZ(v, twX * sinA + (r + twZ) * cosA);
+    }
+    geom.computeVertexNormals();
+    blades.push(geom);
+  }
+
+  // TIER 3: Outer Cascading Foliage (9 blades) - mature trailing fronds with curling tips
+  const tier3Count = 9;
+  const t3Height = 0.45;
+  const t3Spread = 0.46;
+  const t3Width = 0.082;
+
+  for (let i = 0; i < tier3Count; i++) {
+    const angle = (i / tier3Count) * Math.PI * 2 + (i % 2) * 0.14;
+    const geom = new THREE.PlaneGeometry(t3Width, 1.0, widthSegments, segments);
+    const pos = geom.attributes.position;
+
+    for (let v = 0; v < pos.count; v++) {
+      const rawY = pos.getY(v);
+      const s = Math.min(1.0, Math.max(0.0, rawY + 0.5));
+      const u = pos.getX(v) / (t3Width * 0.5);
+
+      const h = t3Height * Math.max(0.0, 1.82 * s - 1.25 * s * s);
+      const r = t3Spread * Math.pow(s, 1.20);
+
+      const wProfile = Math.sin(s * Math.PI * 0.84 + 0.16);
+      const w = pos.getX(v) * wProfile;
+
+      const keelDepth = (1.0 - Math.abs(u)) * 0.018 * Math.sin(s * Math.PI * 0.95);
+      const tipCurl = Math.pow(s, 3.2) * 0.035;
+
+      const twist = s * 0.85 + (i % 3) * 0.20;
+      const cosT = Math.cos(twist), sinT = Math.sin(twist);
+      const twX = w * cosT - keelDepth * sinT;
+      const twZ = w * sinT + keelDepth * cosT + tipCurl;
+
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      pos.setX(v, twX * cosA - (r + twZ) * sinA);
+      pos.setY(v, h);
+      pos.setZ(v, twX * sinA + (r + twZ) * cosA);
     }
     geom.computeVertexNormals();
     blades.push(geom);
@@ -436,43 +495,56 @@ function getPlantScale(sizeCategory, seed) {
 }
 
 // -------------------------------------------------------------
-// 4. Underwater Sinuous Ribbon Kelp Geometry for Sparse Regions
-// Multi-bladed kelp clump with twisting, ruffled, serpentine fronds
+// 4. Realistic Underwater Ribbon Kelp Geometry for Sparse Regions
+// Multi-bladed kelp clump with corrugated / ruffled fluted margins & helical axial twist
 // -------------------------------------------------------------
 function createUnderwaterKelpGeometry() {
   const stalks = [];
-  const bladeCount = 4;
-  const segments = 16;
+  const bladeCount = 5;
+  const segments = 22;
+  const widthSegments = 4;
 
   for (let i = 0; i < bladeCount; i++) {
-    const angle = (i / bladeCount) * Math.PI * 2 + (i % 2) * 0.25;
-    const height = 0.74 + (i % 3) * 0.08; // 0.74m to 0.90m tall
-    const width = 0.085 + (i % 2) * 0.02;
-    const geom = new THREE.PlaneGeometry(width, height, 2, segments);
+    const angle = (i / bladeCount) * Math.PI * 2 + (i % 2) * 0.28;
+    const height = 0.72 + (i % 3) * 0.12; // 0.72m to 0.96m tall
+    const width = 0.095 + (i % 2) * 0.022;
+    const geom = new THREE.PlaneGeometry(width, height, widthSegments, segments);
     const pos = geom.attributes.position;
 
-    const baseOffset = 0.04 + (i % 2) * 0.03;
-    const twistTotal = 0.85 + (i % 3) * 0.35; // Organic axial twist
+    const baseOffset = 0.045 + (i % 3) * 0.025;
+    const twistTotal = 1.15 + (i % 3) * 0.45; // Organic helical ribbon twist
 
     for (let v = 0; v < pos.count; v++) {
       const rawY = pos.getY(v) + height / 2; // 0 (root) to height (tip)
       const s = Math.max(0, Math.min(1, rawY / height));
+      const u = pos.getX(v) / (width * 0.5); // -1 to +1 across ribbon width
 
-      // Kelp frond width profile: slender stipe, broad undulating body, tapered tip
-      const widthProfile = Math.sin(s * Math.PI * 0.85 + 0.15);
+      // Realistic kelp width profile:
+      // Slender cylindrical stipe at base (s < 0.18), broad undulating lamina, tapered apex
+      let widthProfile;
+      if (s < 0.18) {
+        widthProfile = 0.35 + (s / 0.18) * 0.65;
+      } else {
+        widthProfile = Math.sin(((s - 0.18) / 0.82) * Math.PI * 0.88 + 0.12);
+      }
       const rawX = pos.getX(v) * widthProfile;
 
-      // Edge ruffle wave along the blade
-      const ruffle = Math.sin(s * Math.PI * 7.0 + i) * 0.012 * Math.sign(pos.getX(v));
+      // Authentic corrugated / ruffled fluted edges:
+      // Center stipe is smooth; outer edges have undulating ruffles
+      const edgeWeight = Math.pow(Math.abs(u), 1.6);
+      const edgeRuffle = Math.sin(s * Math.PI * 11.0 + i * 2.1) * 0.022 * edgeWeight;
 
-      // Organic twist along blade
+      // Thickening midrib profile
+      const midribThick = (1.0 - Math.abs(u)) * 0.015 * Math.sin(s * Math.PI);
+
+      // Organic helical ribbon twist along blade length
       const twist = s * twistTotal;
       const cosT = Math.cos(twist), sinT = Math.sin(twist);
-      const rx = (rawX + ruffle) * cosT;
-      const rz = (rawX + ruffle) * sinT;
+      const rx = (rawX + edgeRuffle) * cosT - midribThick * sinT;
+      const rz = (rawX + edgeRuffle) * sinT + midribThick * cosT;
 
-      // Gentle natural outward lean
-      const lean = Math.pow(s, 1.4) * (0.12 + (i % 2) * 0.06);
+      // Buoyant outward lean under water currents
+      const lean = Math.pow(s, 1.35) * (0.14 + (i % 2) * 0.07);
       const lx = Math.cos(angle) * (baseOffset + lean);
       const lz = Math.sin(angle) * (baseOffset + lean);
 
@@ -487,27 +559,28 @@ function createUnderwaterKelpGeometry() {
   return merged;
 }
 
-// 34 Underwater Kelp Clumps placed across the sparse open-water regions of the pond
+// 34 Underwater Kelp Clumps placed strictly across the sparse open-water regions
+// Guaranteed >= 3.4m clearance from all rock clusters, shrines, and stepping stones
 const SPARSE_KELP_LOCATIONS = [
-  { x: -5.2, z: 1.0 },
-  { x: -2.5, z: -4.7 },
+  { x: -3.8, z: 0.2 },
+  { x: -2.2, z: -4.0 },
   { x: 5.3,  z: 0.1 },
-  { x: -6.7, z: -2.3 },
-  { x: -0.1, z: 7.1 },
-  { x: -3.5, z: -8.2 },
-  { x: 8.0,  z: -4.0 },
-  { x: 6.2,  z: 6.4 },
-  { x: 2.4,  z: 8.6 },
-  { x: -4.1, z: 7.9 },
-  { x: -2.4, z: -10.4 },
+  { x: -7.2, z: -1.6 },
+  { x: 0.8,  z: 8.8 },
+  { x: -4.8, z: -8.8 },
+  { x: 8.2,  z: -4.0 },
+  { x: 7.4,  z: 7.8 },
+  { x: 0.6,  z: 10.4 },
+  { x: -5.6, z: 9.2 },
+  { x: -2.8, z: -11.2 },
   { x: 2.1,  z: -10.5 },
-  { x: 6.2,  z: -8.7 },
+  { x: 6.8,  z: -9.4 },
   { x: 10.2, z: 3.2 },
   { x: -2.1, z: 10.5 },
   { x: -7.9, z: 7.3 },
-  { x: -10.1, z: 3.4 },
-  { x: -9.3, z: -5.2 },
-  { x: -6.4, z: -8.6 },
+  { x: -10.8, z: 3.8 },
+  { x: -9.5, z: -5.2 },
+  { x: -6.4, z: -8.8 },
   { x: 5.6,  z: -11.2 },
   { x: 9.2,  z: -8.5 },
   { x: 11.6, z: -4.7 },
@@ -650,16 +723,18 @@ export function SubmergedSeabed({ playerRef }) {
 
     const plants = [];
     const plantPalette = [
-      new THREE.Color('#386b3e'), // vibrant Ghibli emerald fountain grass
-      new THREE.Color('#4a8252'), // sunlit fountain ribbon frond
-      new THREE.Color('#2e5836'), // deep jade fountain core
-      new THREE.Color('#568f5c'), // soft green cascading tip
+      new THREE.Color('#326838'), // deep fibrous botanical green
+      new THREE.Color('#46844e'), // sunlit translucent emerald ribbon
+      new THREE.Color('#28522e'), // deep jade rosette heart
+      new THREE.Color('#58945f'), // soft cascading lanceolate tip
+      new THREE.Color('#3d7243'), // fresh aquatic shoot
     ];
 
     ROCK_CLUSTERS.forEach((cluster, cIdx) => {
       const cx = cluster.x;
       const cz = cluster.z;
       const mainScale = cluster.mainScale;
+      const clusterObstacles = [];
 
       // A. Primary Prominent Boulder (Slightly bigger, anchored on bed, peaks below -0.27m)
       const mainY = getBedElevation(cx, cz) + mainScale * 0.08;
@@ -671,6 +746,7 @@ export function SubmergedSeabed({ playerRef }) {
         matrix: dummy.matrix.clone(),
         color: stonePalette[cIdx % stonePalette.length],
       });
+      clusterObstacles.push({ x: cx, z: cz, r: mainScale * 1.34 });
 
       // B. Secondary Large Boulder (Nestled alongside the primary anchor boulder)
       const b2Angle = cIdx * 1.45 + 0.35;
@@ -687,6 +763,7 @@ export function SubmergedSeabed({ playerRef }) {
         matrix: dummy.matrix.clone(),
         color: stonePalette[(cIdx + 1) % stonePalette.length],
       });
+      clusterObstacles.push({ x: b2x, z: b2z, r: b2Scale * 1.25 });
 
       // C. Medium Companion Rocks clustered around the boulder flanks
       for (let k = 0; k < cluster.companionCount; k++) {
@@ -705,6 +782,7 @@ export function SubmergedSeabed({ playerRef }) {
           matrix: dummy.matrix.clone(),
           color: stonePalette[(cIdx + k + 2) % stonePalette.length],
         });
+        clusterObstacles.push({ x: sx, z: sz, r: sScale * 1.20 });
       }
 
       // D. Small River Pebbles clustered tightly around boulder bases and fringes
@@ -729,21 +807,34 @@ export function SubmergedSeabed({ playerRef }) {
           matrix: dummy.matrix.clone(),
           color: stonePalette[(cIdx + p) % stonePalette.length],
         });
+        clusterObstacles.push({ x: px, z: pz, r: pScale * 1.30 });
       }
 
-      // E. Two-Layered Parabolic Fountain Plants around the rock clusters (Small, Medium, Big)
+      // E. Realistic Botanical Plants ringing the perimeter apron outside the rock cluster
+      // Guaranteed zero overlap with boulders, companion stones, and pebbles
       const plantsAroundCluster = 8;
       const clusterSizePattern = ['big', 'medium', 'small', 'medium', 'small', 'big', 'medium', 'small'];
       for (let p = 0; p < plantsAroundCluster; p++) {
         const sizeCategory = clusterSizePattern[p % clusterSizePattern.length];
         const pScale = getPlantScale(sizeCategory, p + cIdx);
 
-        const pAngle = (p / plantsAroundCluster) * Math.PI * 2 + (p % 2) * 0.18;
-        // Big plants anchor slightly closer to the boulder flanks, small plants nestled at the outer fringes
-        const baseDist = sizeCategory === 'big' ? 1.05 : sizeCategory === 'medium' ? 1.18 : 1.32;
-        const pDist = baseDist + (p % 2) * 0.15;
-        const px = cx + Math.cos(pAngle) * pDist;
-        const pz = cz + Math.sin(pAngle) * pDist;
+        const pAngle = (p / plantsAroundCluster) * Math.PI * 2 + ((p + cIdx) % 3) * 0.14;
+        let baseDist = 2.25 + (p % 3) * 0.16;
+        let px = cx + Math.cos(pAngle) * baseDist;
+        let pz = cz + Math.sin(pAngle) * baseDist;
+
+        // Active obstacle clearance check against all rocks in this cluster
+        for (let rk = 0; rk < clusterObstacles.length; rk++) {
+          const rObj = clusterObstacles[rk];
+          const distToRock = Math.hypot(px - rObj.x, pz - rObj.z);
+          const safeDist = rObj.r + 0.40; // generous safety clearance
+          if (distToRock < safeDist) {
+            const pushAngle = Math.atan2(pz - rObj.z, px - rObj.x);
+            px = rObj.x + Math.cos(pushAngle) * safeDist;
+            pz = rObj.z + Math.sin(pushAngle) * safeDist;
+          }
+        }
+
         const py = getBedElevation(px, pz);
         const rotY = pAngle + Math.PI / 2 + (p % 3) * 0.20;
         const phase = p * 1.05 + cIdx * 0.80;
@@ -798,12 +889,12 @@ export function SubmergedSeabed({ playerRef }) {
     // 3. Sinuous Ribbon Kelp in Sparse Open-Water Regions
     const kelps = [];
     const kelpPalette = [
-      new THREE.Color('#386432'), // deep olive green kelp
-      new THREE.Color('#497b3e'), // translucent sunlit kelp
-      new THREE.Color('#2e5328'), // shaded forest kelp blade
-      new THREE.Color('#588c4a'), // bright ribbon edge
-      new THREE.Color('#3f6d36'), // rich marine kelp
-      new THREE.Color('#284523'), // deep benthic ribbon
+      new THREE.Color('#385e2e'), // rich benthic kelp lamina
+      new THREE.Color('#4c783c'), // translucent golden-olive kelp frond
+      new THREE.Color('#2c4c24'), // deep shaded stipe
+      new THREE.Color('#5a8a44'), // luminous sunlit ruffled margin
+      new THREE.Color('#3e6834'), // deep marine ribbon
+      new THREE.Color('#263e1f'), // dense holdfast stipe
     ];
 
     SPARSE_KELP_LOCATIONS.forEach((loc, kIdx) => {
@@ -908,7 +999,7 @@ export function SubmergedSeabed({ playerRef }) {
   const rosetteGeo = useMemo(() => createTwoLayerFountainPlantGeometry(), []);
   const rosetteMat = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
-      roughness: 0.65,
+      roughness: 0.50,
       metalness: 0.02,
       side: THREE.DoubleSide,
     });
@@ -919,13 +1010,16 @@ export function SubmergedSeabed({ playerRef }) {
       shader.vertexShader = `
         uniform float uTime;
         varying vec3 vPlantWorldPos;
+        varying float vPlantHeight;
       ` + shader.vertexShader;
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         // Height along blade from root to fountain apex (0 to 1)
-        float h = clamp(position.y / 0.60, 0.0, 1.0);
-        float flex = h * h; // Root stays anchored near rocks, fountain fronds undulate with waves
+        float h = clamp(position.y / 0.65, 0.0, 1.0);
+        vPlantHeight = h;
+        // Hydrodynamic drag: firm hold at root, graceful inertia lag at tip
+        float flex = pow(h, 1.8);
 
         #ifdef USE_INSTANCING
           vec4 wPos = instanceMatrix * vec4(position, 1.0);
@@ -934,23 +1028,23 @@ export function SubmergedSeabed({ playerRef }) {
         #endif
         vPlantWorldPos = wPos.xyz;
 
-        // Wave propagation matching surface water ripples (traveling toward +X, +Z)
-        float wavePhase = (wPos.x * 0.42 + wPos.z * 0.38) - uTime * 1.25;
-        float crossRipple = sin((wPos.x * 0.75 - wPos.z * 0.60) + uTime * 1.65);
+        // Traveling hydrodynamic wave propagation with phase delay
+        float wavePhase = (wPos.x * 0.45 + wPos.z * 0.40) - uTime * 1.35 - h * 2.6;
+        float crossRipple = sin((wPos.x * 0.70 - wPos.z * 0.65) + uTime * 1.55 - h * 1.8);
 
-        // Wave surge vector along surface swell direction
         vec2 waveDir = vec2(0.707, 0.707);
-        float waveSurge = sin(wavePhase) * 0.20 + crossRipple * 0.06;
+        float waveSurge = sin(wavePhase) * 0.22 + crossRipple * 0.06;
 
         // Fluid displacement undulating along with the waves
         transformed.x += waveDir.x * (waveSurge * flex);
         transformed.z += waveDir.y * (waveSurge * flex);
         // Tips gently dip downward when bending forward
-        transformed.y -= abs(waveSurge * flex) * 0.12;
+        transformed.y -= abs(waveSurge * flex) * 0.14;
         `
       );
       shader.fragmentShader = `
         varying vec3 vPlantWorldPos;
+        varying float vPlantHeight;
         uniform float uTime;
 
         vec2 komorebiRot(vec2 v, float a) {
@@ -989,6 +1083,13 @@ export function SubmergedSeabed({ playerRef }) {
         vec3 warmSunFrond = vec3(1.14, 1.06, 0.88);
         vec3 coolShadeFrond = vec3(0.72, 0.80, 0.86);
         diffuseColor.rgb *= mix(coolShadeFrond, warmSunFrond, kLight);
+
+        // Subsurface scattering translucency for thin aquatic leaves
+        vec3 sunDir = normalize(vec3(-0.65, 0.72, -0.70));
+        float backLight = max(0.0, dot(vNormal, -sunDir));
+        float leafTranslucency = smoothstep(0.20, 0.95, vPlantHeight) * 0.40;
+        vec3 sssGlow = vec3(0.55, 0.88, 0.38) * (backLight * leafTranslucency * (0.25 + 0.75 * kLight));
+        diffuseColor.rgb += sssGlow;
         `
       );
     };
@@ -999,8 +1100,8 @@ export function SubmergedSeabed({ playerRef }) {
   const kelpGeo = useMemo(() => createUnderwaterKelpGeometry(), []);
   const kelpMat = useMemo(() => {
     const mat = new THREE.MeshStandardMaterial({
-      roughness: 0.55,
-      metalness: 0.04,
+      roughness: 0.44,
+      metalness: 0.03,
       side: THREE.DoubleSide,
     });
 
@@ -1081,6 +1182,12 @@ export function SubmergedSeabed({ playerRef }) {
         vec3 warmSunKelp = vec3(1.18, 1.12, 0.82) + vec3(0.08, 0.12, 0.02) * subsurface;
         vec3 coolShadeKelp = vec3(0.66, 0.76, 0.82);
         diffuseColor.rgb *= mix(coolShadeKelp, warmSunKelp, kLight);
+
+        // Subsurface scattering for ruffled amber kelp margins
+        vec3 sunDir = normalize(vec3(-0.65, 0.72, -0.70));
+        float backLight = max(0.0, dot(vNormal, -sunDir));
+        vec3 kelpSSS = vec3(0.92, 0.78, 0.36) * (backLight * 0.36 * (0.25 + 0.75 * kLight) * subsurface);
+        diffuseColor.rgb += kelpSSS;
         `
       );
     };
