@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { margin: 0; background: #000; display: flex; justify-content: center; align-items: center; width: 100vw; height: 100vh; overflow: hidden; }
+    canvas { width: 100vw; height: 100vh; object-fit: contain; }
+  </style>
+</head>
+<body>
+  <video id="v" src="/reference.mp4" muted playsinline preload="auto" crossorigin="anonymous"></video>
+  <canvas id="c" width="1280" height="720"></canvas>
+  <script>
+    const v = document.getElementById('v');
+    const c = document.getElementById('c');
+    const ctx = c.getContext('2d');
+    
+    // Read timestamp from query param e.g. ?t=2.5
+    const params = new URLSearchParams(window.location.search);
+    const targetTime = parseFloat(params.get('t') || '2.0');
+
+    v.addEventListener('loadedmetadata', () => {
+      c.width = v.videoWidth || 1280;
+      c.height = v.videoHeight || 720;
+      v.currentTime = targetTime;
+    });
+
+    v.addEventListener('seeked', () => {
+      ctx.drawImage(v, 0, 0, c.width, c.height);
+      document.title = 'READY';
+    });
+  </script>
+</body>
+</html>

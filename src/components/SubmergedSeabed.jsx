@@ -1,0 +1,779 @@
+import React, { useMemo, useRef, useEffect } from 'react';
+import { useFrame } from '@react-three/fiber';
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+// Terrain height undulation function (±0.06m organic ripples) centered at y = -0.90 (deep enough to fully submerge rocks)
+function getBedElevation(x, z) {
+  const u1 = Math.sin(x * 0.22) * Math.cos(z * 0.24) * 0.038;
+  const u2 = Math.sin((x + z) * 0.42) * 0.022;
+  const u3 = Math.cos((x - z) * 0.35) * 0.015;
+  return -0.90 + (u1 + u2 + u3);
+}
+
+// -------------------------------------------------------------
+// 1. Procedural Caustics & Multi-Zone Neutral Sand Terrain Shader at y = -0.90
+// -------------------------------------------------------------
+
+const bedVertexShader = /* glsl */ `
+  varying vec3 vWorldPos;
+  varying vec3 vNormal;
+  void main() {
+    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    vWorldPos = worldPos.xyz;
+    vNormal = normalize(normalMatrix * normal);
+    gl_Position = projectionMatrix * viewMatrix * worldPos;
+  }
+`;
+
+const bedFragmentShader = /* glsl */ `
+  uniform float uTime;
+  varying vec3 vWorldPos;
+  varying vec3 vNormal;
+
+  // 2D Hash for Voronoi caustics
+  vec2 hash2(vec2 p) {
+    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+    return fract(sin(p) * 43758.5453);
+  }
+
+  // Animated Cellular / Voronoi caustic function simulating ripple-refracted sunlight
+  float voronoiCaustic(vec2 p, float time) {
+    vec2 n = floor(p);
+    vec2 f = fract(p);
+    float md = 8.0;
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 g = vec2(float(i), float(j));
+        vec2 o = hash2(n + g);
+        // Animate Voronoi cellular nodes with gentle sinusoidal drifting
+        o = 0.5 + 0.45 * sin(time + 6.2831 * o);
+        vec2 r = g + o - f;
+        float d = dot(r, r);
+        md = min(md, d);
+      }
+    }
+    return sqrt(md);
+  }
+
+  // -------------------------------------------------------------
+  // Studio Ghibli Komorebi (Dappled Canopy Sunlight)
+  // Simulates light filtering through unseen overhead branches & leaves:
+  // - Alternating diagonal canopy bands along the sun axis
+  // - Broken, dappled leaf apertures with organic penumbra
+  // - Gentle breeze flutter drifting the light flecks
+  // -------------------------------------------------------------
+  vec2 komorebiRot(vec2 v, float a) {
+    float c = cos(a), s = sin(a);
+    return vec2(v.x * c - v.y * s, v.x * s + v.y * c);
+  }
+
+  float getKomorebi(vec2 p, float time) {
+    // 1. Gentle breeze fluttering the overhead canopy leaves
+    vec2 breeze = vec2(
+      sin(time * 0.75 + p.y * 0.22) * 0.32 + cos(time * 1.35) * 0.08,
+      cos(time * 0.65 + p.x * 0.20) * 0.32 + sin(time * 1.20) * 0.08
+    );
+    vec2 kp = p + breeze;
+
+    // 2. Alternating diagonal canopy bands cast by primary tree boughs
+    // Sun direction: (-0.68, -0.73). Band axis is orthogonal: (-0.73, 0.68)
+    float bandCoord = kp.x * -0.73 + kp.y * 0.68;
+    float sunCoord  = kp.x *  0.68 + kp.y *  0.73;
+
+    // Broad bough lanes (wavelength ~14-18m across the pond)
+    float b1 = sin(bandCoord * 0.32 + sin(sunCoord * 0.20) * 1.5);
+    float b2 = sin(bandCoord * 0.65 + 1.2) * 0.35;
+    float band = clamp((b1 + b2) * 0.5 + 0.5, 0.0, 1.0);
+
+    // 3. Broken, overlapping leaf cluster apertures
+    vec2 p1 = kp * 0.75;
+    vec2 p2 = komorebiRot(kp * 1.35, 0.78) + vec2(4.2, 7.9);
+    vec2 p3 = komorebiRot(kp * 2.20, 1.35) + vec2(12.7, 3.4);
+
+    float n1 = sin(p1.x) * cos(p1.y);
+    float n2 = sin(p2.x + cos(p2.y * 1.2)) * cos(p2.y + sin(p2.x * 1.1));
+    float n3 = sin(p3.x * 1.1) * cos(p3.y * 1.1);
+    float leafNoise = (n1 * 0.50 + n2 * 0.35 + n3 * 0.15) * 0.5 + 0.5;
+
+    // 4. Modulate canopy bands with leaf apertures:
+    float threshold = 0.64 - band * 0.38;
+    float sharpness = 0.26;
+    return smoothstep(threshold - sharpness * 0.5, threshold + sharpness * 0.5, leafNoise);
+  }
+
+  void main() {
+    vec2 p = vWorldPos.xz; // p.x = World X, p.y = World Z
+
+    // 1. Studio Ghibli rich earthy riverbed palette (neutral river silt / peat brown, no umbers):
+    vec3 colDeepBrown     = vec3(0.185, 0.160, 0.135); // #2f2922 (deep riverbed silt brown)
+    vec3 colWarmBrown     = vec3(0.245, 0.212, 0.180); // #3e362e (neutral riverbed silt brown)
+    vec3 colMediumBrown   = vec3(0.315, 0.275, 0.235); // #50463c (earthy riverbed brown)
+    vec3 colLightBrown    = vec3(0.385, 0.338, 0.290); // #62564a (soft silt sand ripple crests)
+
+    // Sandy micro-granularity & organic sand ripples
+    float sandNoise1 = hash2(floor(p * 30.0)).x;
+    float sandNoise2 = hash2(floor(p * 68.0)).y;
+    float sandGranules = (sandNoise1 * 0.6 + sandNoise2 * 0.4 - 0.5) * 0.08;
+
+    // Fluid underwater sand ripples shaped by current undulations
+    float sandRipples1 = sin(p.x * 2.2 + p.y * 1.8 + sin(p.x * 0.9 - p.y * 0.7) * 1.3);
+    float sandRipples2 = sin(p.x * 1.1 - p.y * 1.7) * 0.42;
+    float sandRipplePattern = (sandRipples1 + sandRipples2) * 0.5 + 0.5;
+
+    // Broad riverbed silt and sand drift variegation
+    float sandDrift = sin(p.x * 0.18 + p.y * 0.22 + sin(p.x * 0.45 - p.y * 0.35) * 1.2) * 0.5 + 0.5;
+
+    // Blend to maintain a rich, solid brown riverbed across the whole pond floor
+    vec3 sandyBed = mix(colDeepBrown, colWarmBrown, sandRipplePattern);
+    sandyBed = mix(sandyBed, colMediumBrown, sandDrift * 0.65);
+    sandyBed = mix(sandyBed, colLightBrown, pow(sandRipplePattern, 2.2) * 0.40);
+    vec3 baseColor = sandyBed + vec3(sandGranules * 0.025, sandGranules * 0.020, sandGranules * 0.016);
+
+    // Directional sun lighting preserving the deep brown body with softened brightness
+    vec3 sunDir = normalize(vec3(-0.65, 0.72, -0.70));
+    float diff = max(dot(vNormal, sunDir), 0.0) * 0.16 + 0.76;
+
+    // 2. Softened 5pm evening sunlight ripple refraction
+    float t = uTime * 0.70;
+
+    // Organic wave refraction coordinates driven by gentle surface swells
+    vec2 waveLens = vec2(
+      sin(p.y * 0.65 + t * 0.50) * 0.22 + cos(p.x * 0.40 - t * 0.35) * 0.14,
+      cos(p.x * 0.60 - t * 0.45) * 0.22 + sin(p.y * 0.42 + t * 0.38) * 0.14
+    );
+    vec2 rp = p + waveLens;
+
+    // Soft Voronoi cellular water ripple caustics
+    float c1 = voronoiCaustic(rp * 0.85, t * 0.60);
+    float c2 = voronoiCaustic(rp * 1.45 + vec2(-t * 0.07, t * 0.09), t * 0.80);
+    float cCombo = c1 * 0.58 + c2 * 0.42;
+
+    // Softened, organic caustic ripple curves
+    float causticLines = pow(1.0 - smoothstep(0.04, 0.54, cCombo), 2.2);
+    // Gentle surface current swell
+    float waveSwell = (sin(p.x * 0.50 + p.y * 0.42 - t * 0.45) * 0.5 + 0.5) * 0.18;
+
+    // Soft sunbeam intensity from upper-left sun
+    float sunGlowZone = clamp((-p.x * 0.035 - p.y * 0.035) + 0.65, 0.45, 1.35);
+
+    // 3. Studio Ghibli Komorebi (Dappled Canopy Light on Riverbed):
+    // Sunlight filtering through unseen overhead branches & leaves onto the submerged bed (y = -0.90)
+    vec2 bedLightPos = p + vec2(0.81, 0.87);
+    float komorebi = getKomorebi(bedLightPos, uTime);
+
+    // Alternating warm light and cool shade across the pond floor:
+    // A. Sunlit patches: warm golden sun-kissed silt sand
+    vec3 colSunlitSand = baseColor * 1.06 + vec3(0.06, 0.045, 0.015);
+    // B. Cool canopy shade bands: tranquil peat with subtle cool forest slate tint
+    vec3 colCoolShade = vec3(0.18, 0.20, 0.23);
+    vec3 colShadedSand = mix(baseColor * 0.78, colCoolShade, 0.18);
+
+    vec3 bedColor = mix(colShadedSand, colSunlitSand, komorebi);
+
+    // Sunlit caustics sparkle in clearings, softly muted in canopy shade
+    float causticGlint = causticLines * 0.10 * sunGlowZone * (0.22 + 0.78 * komorebi);
+    float ambientSwell = waveSwell * 0.04;
+
+    // Diffuse lighting: full golden diffuse in dappled sun, soft ambient in canopy shade
+    float diffFactor = diff * (0.82 + 0.34 * komorebi);
+
+    vec3 color = bedColor * (diffFactor + ambientSwell) + vec3(0.96, 0.74, 0.38) * causticGlint;
+
+    // Horizon fog fade to neutral riverbed silt
+    float dist = length(p);
+    float fogFactor = smoothstep(26.0, 46.0, dist);
+    vec3 fogColor = vec3(0.22, 0.19, 0.16); // neutral silt horizon fog
+    color = mix(color, fogColor, fogFactor * 0.75);
+
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+
+// Helper: Generates a soft blurred shadow texture for contact shadows
+let cachedShadowTexture = null;
+function getSoftShadowTexture() {
+  if (cachedShadowTexture) return cachedShadowTexture;
+  if (typeof document === 'undefined') return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gradient.addColorStop(0.0, 'rgba(28, 24, 20, 0.44)');
+  gradient.addColorStop(0.38, 'rgba(38, 33, 28, 0.22)');
+  gradient.addColorStop(0.75, 'rgba(50, 44, 38, 0.07)');
+  gradient.addColorStop(1.0, 'rgba(50, 44, 38, 0.0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 128, 128);
+
+  cachedShadowTexture = new THREE.CanvasTexture(canvas);
+  cachedShadowTexture.needsUpdate = true;
+  return cachedShadowTexture;
+}
+
+// -------------------------------------------------------------
+// 2. Smooth River Rock Geometry for Clustered Formations
+// -------------------------------------------------------------
+function createSmoothRiverRockGeometry() {
+  const geo = new THREE.IcosahedronGeometry(1, 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // Smooth river-worn squashing and gentle organic asymmetry
+    pos.setY(i, y * 0.54);
+    pos.setX(i, x * (1.0 + Math.sin(y * 2.8) * 0.12));
+    pos.setZ(i, z * (1.0 + Math.cos(x * 2.8) * 0.12));
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// -------------------------------------------------------------
+// 3. Two-Layered Parabolic Fountain-Shape Underwater Leaf Geometry
+// -------------------------------------------------------------
+function createTwoLayerFountainPlantGeometry() {
+  const blades = [];
+  const segments = 12;
+
+  // LAYER 1: Inner upright parabolic fountain layer (8 blades)
+  const innerCount = 8;
+  const innerHeight = 0.58;
+  const innerSpread = 0.22;
+  const innerWidth = 0.065;
+
+  for (let i = 0; i < innerCount; i++) {
+    const angle = (i / innerCount) * Math.PI * 2 + (i % 2) * 0.08;
+    const geom = new THREE.PlaneGeometry(innerWidth, 1.0, 1, segments);
+    const pos = geom.attributes.position;
+
+    for (let v = 0; v < pos.count; v++) {
+      const rawY = pos.getY(v);
+      const s = Math.min(1.0, Math.max(0.0, rawY + 0.5)); // 0 (root) to 1 (tip)
+
+      // Parabolic fountain curve: rising upward then gracefully arching
+      const h = innerHeight * Math.sin(s * Math.PI * 0.68);
+      const r = innerSpread * Math.pow(s, 1.35);
+
+      // Width profile: slender base, broad mid-leaf, tapered flowing tip
+      const w = Math.sin(s * Math.PI * 0.85 + 0.15) * pos.getX(v);
+
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      pos.setX(v, w * cosA - r * sinA);
+      pos.setY(v, h);
+      pos.setZ(v, w * sinA + r * cosA);
+    }
+    geom.computeVertexNormals();
+    blades.push(geom);
+  }
+
+  // LAYER 2: Outer cascading parabolic fountain layer (10 blades)
+  const outerCount = 10;
+  const outerHeight = 0.42;
+  const outerSpread = 0.38;
+  const outerWidth = 0.075;
+
+  for (let i = 0; i < outerCount; i++) {
+    const angle = ((i + 0.5) / outerCount) * Math.PI * 2 + (i % 3) * 0.06;
+    const geom = new THREE.PlaneGeometry(outerWidth, 1.0, 1, segments);
+    const pos = geom.attributes.position;
+
+    for (let v = 0; v < pos.count; v++) {
+      const rawY = pos.getY(v);
+      const s = Math.min(1.0, Math.max(0.0, rawY + 0.5));
+
+      // Broader cascading parabolic fountain arc: reaches apex earlier, cascades lower
+      const h = outerHeight * Math.max(0.0, 1.85 * s - 1.15 * s * s);
+      const r = outerSpread * Math.pow(s, 1.25);
+
+      const w = Math.sin(s * Math.PI * 0.85 + 0.15) * pos.getX(v);
+
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      pos.setX(v, w * cosA - r * sinA);
+      pos.setY(v, h);
+      pos.setZ(v, w * sinA + r * cosA);
+    }
+    geom.computeVertexNormals();
+    blades.push(geom);
+  }
+
+  const merged = mergeGeometries(blades, false);
+  blades.forEach((b) => b.dispose());
+  return merged;
+}
+
+// 7 Strategic Clustered Rock Oasis Formations across the pond
+const ROCK_CLUSTERS = [
+  { x: -5.8, z: -5.2, mainScale: 0.85, companionCount: 4 }, // Upper-left cluster
+  { x: 5.2,  z: -5.8, mainScale: 0.78, companionCount: 4 }, // Upper-right cluster
+  { x: -7.2, z: 2.2,  mainScale: 0.82, companionCount: 4 }, // West cluster
+  { x: 6.8,  z: 3.2,  mainScale: 0.76, companionCount: 4 }, // East cluster
+  { x: -2.2, z: 6.8,  mainScale: 0.80, companionCount: 4 }, // South-west cluster
+  { x: 3.8,  z: 6.5,  mainScale: 0.75, companionCount: 4 }, // South-east cluster
+  { x: -1.2, z: -7.6, mainScale: 0.74, companionCount: 3 }, // North cluster
+];
+
+// -------------------------------------------------------------
+// Main Submerged Seabed Component (y = -0.90)
+// -------------------------------------------------------------
+export function SubmergedSeabed({ playerRef }) {
+  const bedMatRef = useRef();
+  const stonesMeshRef = useRef();
+  const plantsMeshRef = useRef();
+  const playerShadowRef = useRef();
+
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+
+  // 1. Organic Undulated Riverbed Plane Geometry (80x80) centered at y = -0.90
+  const bedGeo = useMemo(() => {
+    const geo = new THREE.PlaneGeometry(80, 80, 72, 72);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      pos.setY(i, getBedElevation(x, z));
+    }
+    geo.computeVertexNormals();
+    return geo;
+  }, []);
+
+  const bedUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+    }),
+    []
+  );
+
+  // 2. Clustered Rocks (Distinct stone clusters with central boulder & companion pebbles)
+  const stoneGeo = useMemo(() => createSmoothRiverRockGeometry(), []);
+  const stoneMat = useMemo(() => {
+    const mat = new THREE.MeshStandardMaterial({
+      color: '#443c34',
+      roughness: 0.85,
+      metalness: 0.04,
+    });
+
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = { value: 0 };
+      mat.userData.shader = shader;
+      shader.vertexShader = `
+        varying vec3 vStoneWorldPos;
+      ` + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec4 sWPos = instanceMatrix * vec4(position, 1.0);
+        #else
+          vec4 sWPos = modelMatrix * vec4(position, 1.0);
+        #endif
+        vStoneWorldPos = sWPos.xyz;
+        `
+      );
+      shader.fragmentShader = `
+        varying vec3 vStoneWorldPos;
+        uniform float uTime;
+
+        vec2 komorebiRot(vec2 v, float a) {
+          float c = cos(a), s = sin(a);
+          return vec2(v.x * c - v.y * s, v.x * s + v.y * c);
+        }
+
+        float getKomorebi(vec2 p, float time) {
+          vec2 breeze = vec2(
+            sin(time * 0.75 + p.y * 0.22) * 0.32 + cos(time * 1.35) * 0.08,
+            cos(time * 0.65 + p.x * 0.20) * 0.32 + sin(time * 1.20) * 0.08
+          );
+          vec2 kp = p + breeze;
+          float bandCoord = kp.x * -0.73 + kp.y * 0.68;
+          float sunCoord  = kp.x *  0.68 + kp.y *  0.73;
+          float b1 = sin(bandCoord * 0.32 + sin(sunCoord * 0.20) * 1.5);
+          float b2 = sin(bandCoord * 0.65 + 1.2) * 0.35;
+          float band = clamp((b1 + b2) * 0.5 + 0.5, 0.0, 1.0);
+          vec2 p1 = kp * 0.75;
+          vec2 p2 = komorebiRot(kp * 1.35, 0.78) + vec2(4.2, 7.9);
+          vec2 p3 = komorebiRot(kp * 2.20, 1.35) + vec2(12.7, 3.4);
+          float n1 = sin(p1.x) * cos(p1.y);
+          float n2 = sin(p2.x + cos(p2.y * 1.2)) * cos(p2.y + sin(p2.x * 1.1));
+          float n3 = sin(p3.x * 1.1) * cos(p3.y * 1.1);
+          float leafNoise = (n1 * 0.50 + n2 * 0.35 + n3 * 0.15) * 0.5 + 0.5;
+          float threshold = 0.64 - band * 0.38;
+          float sharpness = 0.26;
+          return smoothstep(threshold - sharpness * 0.5, threshold + sharpness * 0.5, leafNoise);
+        }
+      ` + shader.fragmentShader;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float kLight = getKomorebi(vStoneWorldPos.xz + vec2(0.81, 0.87), uTime);
+        vec3 warmRock = vec3(1.10, 1.05, 0.92);
+        vec3 coolRock = vec3(0.78, 0.82, 0.88);
+        diffuseColor.rgb *= mix(coolRock, warmRock, kLight);
+        `
+      );
+    };
+    return mat;
+  }, []);
+
+  const { stoneInstances, plantInstances } = useMemo(() => {
+    const stones = [];
+    const stonePalette = [
+      new THREE.Color('#3e362e'), // neutral river silt stone
+      new THREE.Color('#4c433a'), // neutral river rock
+      new THREE.Color('#363028'), // deep peat boulder
+      new THREE.Color('#463e35'), // earthy river stone
+    ];
+
+    const plants = [];
+    const plantPalette = [
+      new THREE.Color('#386b3e'), // vibrant Ghibli emerald fountain grass
+      new THREE.Color('#4a8252'), // sunlit fountain ribbon frond
+      new THREE.Color('#2e5836'), // deep jade fountain core
+      new THREE.Color('#568f5c'), // soft green cascading tip
+    ];
+
+    ROCK_CLUSTERS.forEach((cluster, cIdx) => {
+      // A. Central larger boulder of the cluster (lowered to ensure rock peaks stay below -0.34m)
+      const cx = cluster.x;
+      const cz = cluster.z;
+      const mainScale = cluster.mainScale;
+      const mainY = getBedElevation(cx, cz) + mainScale * 0.15;
+      dummy.position.set(cx, mainY, cz);
+      dummy.rotation.set((cIdx % 2) * 0.1, cIdx * 0.85, (cIdx % 3) * 0.1);
+      dummy.scale.set(mainScale * 1.25, mainScale, mainScale);
+      dummy.updateMatrix();
+      stones.push({
+        matrix: dummy.matrix.clone(),
+        color: stonePalette[cIdx % stonePalette.length],
+      });
+
+      // B. Companion rocks tightly clustered around the central boulder
+      for (let k = 0; k < cluster.companionCount; k++) {
+        const angle = (k / cluster.companionCount) * Math.PI * 2 + (cIdx % 3) * 0.4;
+        const dist = 0.35 + (k % 2) * 0.18; // nestled close to main boulder
+        const sx = cx + Math.cos(angle) * dist;
+        const sz = cz + Math.sin(angle) * dist;
+        const sScale = 0.32 + (k % 3) * 0.08;
+        const sy = getBedElevation(sx, sz) + sScale * 0.14;
+
+        dummy.position.set(sx, sy, sz);
+        dummy.rotation.set((Math.random() - 0.5) * 0.2, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.2);
+        dummy.scale.set(sScale * 1.18, sScale, sScale);
+        dummy.updateMatrix();
+        stones.push({
+          matrix: dummy.matrix.clone(),
+          color: stonePalette[(cIdx + k + 1) % stonePalette.length],
+        });
+      }
+
+      // C. Two-Layered Parabolic Fountain Plants PRESENT ONLY AROUND THE CLUSTERED ROCKS
+      const plantsAroundCluster = 6;
+      for (let p = 0; p < plantsAroundCluster; p++) {
+        const pAngle = (p / plantsAroundCluster) * Math.PI * 2 + (p % 2) * 0.22;
+        // Nestled immediately around the rock cluster perimeter (0.75m to 1.25m from center)
+        const pDist = 0.75 + (p % 3) * 0.18;
+        const px = cx + Math.cos(pAngle) * pDist;
+        const pz = cz + Math.sin(pAngle) * pDist;
+        const py = getBedElevation(px, pz);
+        const pScale = 1.05 + (p % 2) * 0.18;
+        const rotY = pAngle + Math.PI / 2 + (p % 3) * 0.2;
+        const phase = p * 1.05 + cIdx * 0.8;
+
+        plants.push({
+          x: px,
+          y: py,
+          z: pz,
+          scale: pScale,
+          rotY,
+          phase,
+          color: plantPalette[(cIdx + p) % plantPalette.length],
+        });
+      }
+    });
+
+    return { stoneInstances: stones, plantInstances: plants };
+  }, [dummy]);
+
+  useEffect(() => {
+    if (stonesMeshRef.current) {
+      stoneInstances.forEach((st, i) => {
+        stonesMeshRef.current.setMatrixAt(i, st.matrix);
+        stonesMeshRef.current.setColorAt(i, st.color);
+      });
+      stonesMeshRef.current.instanceMatrix.needsUpdate = true;
+      if (stonesMeshRef.current.instanceColor) {
+        stonesMeshRef.current.instanceColor.needsUpdate = true;
+      }
+    }
+
+    if (plantsMeshRef.current) {
+      plantInstances.forEach((p, i) => {
+        plantsMeshRef.current.setColorAt(i, p.color);
+      });
+      if (plantsMeshRef.current.instanceColor) {
+        plantsMeshRef.current.instanceColor.needsUpdate = true;
+      }
+    }
+  }, [stoneInstances, plantInstances]);
+
+  // 3. Two-Layered Parabolic Fountain Underwater Plant Material with GPU Wave Current Sway
+  const rosetteGeo = useMemo(() => createTwoLayerFountainPlantGeometry(), []);
+  const rosetteMat = useMemo(() => {
+    const mat = new THREE.MeshStandardMaterial({
+      roughness: 0.65,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = { value: 0 };
+      mat.userData.shader = shader;
+      shader.vertexShader = `
+        uniform float uTime;
+        varying vec3 vPlantWorldPos;
+      ` + shader.vertexShader;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        // Height along blade from root to fountain apex (0 to 1)
+        float h = clamp(position.y / 0.60, 0.0, 1.0);
+        float flex = h * h; // Root stays anchored near rocks, fountain fronds undulate with waves
+
+        #ifdef USE_INSTANCING
+          vec4 wPos = instanceMatrix * vec4(position, 1.0);
+        #else
+          vec4 wPos = modelMatrix * vec4(position, 1.0);
+        #endif
+        vPlantWorldPos = wPos.xyz;
+
+        // Wave propagation matching surface water ripples (traveling toward +X, +Z)
+        float wavePhase = (wPos.x * 0.42 + wPos.z * 0.38) - uTime * 1.25;
+        float crossRipple = sin((wPos.x * 0.75 - wPos.z * 0.60) + uTime * 1.65);
+
+        // Wave surge vector along surface swell direction
+        vec2 waveDir = vec2(0.707, 0.707);
+        float waveSurge = sin(wavePhase) * 0.20 + crossRipple * 0.06;
+
+        // Fluid displacement undulating along with the waves
+        transformed.x += waveDir.x * (waveSurge * flex);
+        transformed.z += waveDir.y * (waveSurge * flex);
+        // Tips gently dip downward when bending forward
+        transformed.y -= abs(waveSurge * flex) * 0.12;
+        `
+      );
+      shader.fragmentShader = `
+        varying vec3 vPlantWorldPos;
+        uniform float uTime;
+
+        vec2 komorebiRot(vec2 v, float a) {
+          float c = cos(a), s = sin(a);
+          return vec2(v.x * c - v.y * s, v.x * s + v.y * c);
+        }
+
+        float getKomorebi(vec2 p, float time) {
+          vec2 breeze = vec2(
+            sin(time * 0.75 + p.y * 0.22) * 0.32 + cos(time * 1.35) * 0.08,
+            cos(time * 0.65 + p.x * 0.20) * 0.32 + sin(time * 1.20) * 0.08
+          );
+          vec2 kp = p + breeze;
+          float bandCoord = kp.x * -0.73 + kp.y * 0.68;
+          float sunCoord  = kp.x *  0.68 + kp.y *  0.73;
+          float b1 = sin(bandCoord * 0.32 + sin(sunCoord * 0.20) * 1.5);
+          float b2 = sin(bandCoord * 0.65 + 1.2) * 0.35;
+          float band = clamp((b1 + b2) * 0.5 + 0.5, 0.0, 1.0);
+          vec2 p1 = kp * 0.75;
+          vec2 p2 = komorebiRot(kp * 1.35, 0.78) + vec2(4.2, 7.9);
+          vec2 p3 = komorebiRot(kp * 2.20, 1.35) + vec2(12.7, 3.4);
+          float n1 = sin(p1.x) * cos(p1.y);
+          float n2 = sin(p2.x + cos(p2.y * 1.2)) * cos(p2.y + sin(p2.x * 1.1));
+          float n3 = sin(p3.x * 1.1) * cos(p3.y * 1.1);
+          float leafNoise = (n1 * 0.50 + n2 * 0.35 + n3 * 0.15) * 0.5 + 0.5;
+          float threshold = 0.64 - band * 0.38;
+          float sharpness = 0.26;
+          return smoothstep(threshold - sharpness * 0.5, threshold + sharpness * 0.5, leafNoise);
+        }
+      ` + shader.fragmentShader;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float kLight = getKomorebi(vPlantWorldPos.xz + vec2(0.81, 0.87), uTime);
+        // Sunlit blades catch warm golden highlights; shaded blades keep cool lush jade tones
+        vec3 warmSunFrond = vec3(1.14, 1.06, 0.88);
+        vec3 coolShadeFrond = vec3(0.72, 0.80, 0.86);
+        diffuseColor.rgb *= mix(coolShadeFrond, warmSunFrond, kLight);
+        `
+      );
+    };
+    return mat;
+  }, []);
+
+  // 4. Soft Shadow Textures & Contact Shadows
+  const shadowTexture = useMemo(() => getSoftShadowTexture(), []);
+
+  // Frame Update: Animated Voronoi Caustics, Plant Sway & Player Seabed Shadow Tracking
+  useFrame((state, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const t = state.clock.elapsedTime;
+
+    // 1. Update Caustic Shader Time
+    if (bedMatRef.current) {
+      bedMatRef.current.uniforms.uTime.value += dt;
+    }
+
+    // 2. Wave current time update for GPU underwater fountain grass & rocks
+    if (rosetteMat.userData.shader) {
+      rosetteMat.userData.shader.uniforms.uTime.value += dt;
+    }
+    if (stoneMat.userData.shader) {
+      stoneMat.userData.shader.uniforms.uTime.value += dt;
+    }
+
+    // Gentle Current Sway on plant bases
+    if (plantsMeshRef.current) {
+      for (let i = 0; i < plantInstances.length; i++) {
+        const p = plantInstances[i];
+        const swayX = Math.sin(t * 1.1 + p.phase + p.x * 0.25) * 0.045;
+        const swayZ = Math.cos(t * 0.85 + p.phase + p.z * 0.25) * 0.045;
+
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.rotation.set(swayX, p.rotY, swayZ);
+        dummy.scale.set(p.scale, p.scale, p.scale);
+        dummy.updateMatrix();
+
+        plantsMeshRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      plantsMeshRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    // 3. Project Player Shadow Directly onto the y = -0.54 Seabed
+    // Slightly offset away from the upper-left sun (-0.65, 0.28, -0.70)
+    if (playerShadowRef.current && playerRef) {
+      const pPos = playerRef.current?.position || playerRef.current;
+      if (pPos) {
+        const sunOffsetX = 0.14;
+        const sunOffsetZ = 0.15;
+        const shadowX = pPos.x + sunOffsetX;
+        const shadowZ = pPos.z + sunOffsetZ;
+
+        const bedY = getBedElevation(shadowX, shadowZ);
+        playerShadowRef.current.position.set(shadowX, bedY + 0.012, shadowZ);
+
+        const jumpHeight = Math.max(0, pPos.y);
+        const shadowScale = 0.78 * (1.0 + jumpHeight * 0.35);
+        const shadowOpacity = Math.max(0.18, 0.58 / (1.0 + jumpHeight * 0.75));
+
+        playerShadowRef.current.scale.set(shadowScale, shadowScale, 1);
+        if (playerShadowRef.current.material) {
+          playerShadowRef.current.material.opacity = shadowOpacity;
+        }
+      }
+    }
+  });
+
+  return (
+    <group>
+      {/* 1. Base Organic Silt & Sand Seabed Plane at y = -0.90 with Multi-Zone & Voronoi Caustic Shader */}
+      <mesh geometry={bedGeo}>
+        <shaderMaterial
+          ref={bedMatRef}
+          vertexShader={bedVertexShader}
+          fragmentShader={bedFragmentShader}
+          uniforms={bedUniforms}
+        />
+      </mesh>
+
+      {/* 2. Clustered Rocks Formations InstancedMesh */}
+      <instancedMesh
+        ref={stonesMeshRef}
+        args={[stoneGeo, stoneMat, stoneInstances.length]}
+        frustumCulled={false}
+      />
+
+      {/* 3. Two-Layered Parabolic Fountain Underwater Plants present ONLY around the clustered rocks */}
+      <instancedMesh
+        ref={plantsMeshRef}
+        args={[rosetteGeo, rosetteMat, plantInstances.length]}
+        frustumCulled={false}
+      />
+
+      {/* 4. Player Surface-to-Bed Soft Contact Shadow Projected on Seabed at y = -0.54 */}
+      <mesh ref={playerShadowRef} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[1.6, 1.6]} />
+        <meshBasicMaterial
+          map={shadowTexture}
+          transparent
+          opacity={0.34}
+          depthWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      {/* 5. Contact Shadows under Clustered Rocks Formations */}
+      {ROCK_CLUSTERS.map((rc, idx) => {
+        const bedY = getBedElevation(rc.x, rc.z);
+        return (
+          <mesh
+            key={`rock-cluster-shadow-${idx}`}
+            position={[rc.x + 0.1, bedY + 0.012, rc.z + 0.12]}
+            rotation={[-Math.PI / 2, 0, 0]}
+          >
+            <planeGeometry args={[2.4, 2.4]} />
+            <meshBasicMaterial
+              map={shadowTexture}
+              transparent
+              opacity={0.32}
+              depthWrite={false}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        );
+      })}
+
+      {/* 6. Static Seabed Contact Shadows under Stepping Stone Pillars & Shrine Bases */}
+      {[
+        [-4.5, -4],
+        [4.5, -4],
+        [-4.5, 4],
+        [4.5, 4],
+        [0, 0],
+        [-2.2, -2.0],
+        [2.2, -2.0],
+        [-2.2, 2.0],
+        [2.2, 2.0],
+        // Shrines:
+        [-10, 0],
+        [10, 0],
+        [0, -10],
+        [0, 10],
+      ].map(([sx, sz], idx) => {
+        const bedY = getBedElevation(sx, sz);
+        const isShrine = idx >= 9;
+        const radius = isShrine ? 2.2 : 1.4;
+        return (
+          <mesh
+            key={`seabed-shadow-${idx}`}
+            position={[sx + 0.12, bedY + 0.012, sz + 0.14]}
+            rotation={[-Math.PI / 2, 0, 0]}
+          >
+            <planeGeometry args={[radius, radius]} />
+            <meshBasicMaterial
+              map={shadowTexture}
+              transparent
+              opacity={isShrine ? 0.30 : 0.20}
+              depthWrite={false}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        );
+      })}
+    </group>
+  );
+}
+
+export default SubmergedSeabed;
