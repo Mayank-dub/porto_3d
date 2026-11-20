@@ -6,6 +6,7 @@ node_modules
 # Production Build
 dist
 build
+.vercel
 
 # Scratch / Temp files
 scratch/
