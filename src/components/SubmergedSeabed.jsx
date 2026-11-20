@@ -535,7 +535,7 @@ export function SubmergedSeabed({ playerRef }) {
     return mat;
   }, []);
 
-  const { stoneInstances, plantInstances } = useMemo(() => {
+  const { stoneInstances, plantInstances, kelpInstances } = useMemo(() => {
     const stones = [];
     const stonePalette = [
       new THREE.Color('#3e362e'), // neutral river silt stone
