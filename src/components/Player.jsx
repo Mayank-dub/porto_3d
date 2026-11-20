@@ -223,19 +223,19 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
       }
     }
 
-    // Ethereal Angelic Tiptoe Bioluminescent Contact Aura anchored to water surface
+    // Crisp Angelic Tiptoe Contact Rings anchored to water surface
     if (shadowRef.current) {
       shadowRef.current.position.y = 0.010 - pos.current.y;
       const t = state.clock.getElapsedTime();
-      const pulse = isMoving.current ? 1.0 + Math.sin(t * 12.0) * 0.08 : 1.0 + Math.sin(t * 2.0) * 0.04;
-      const airFade = Math.max(0.0, 1.0 - pos.current.y * 0.4);
+      const pulse = isMoving.current ? 1.0 + Math.sin(t * 12.0) * 0.06 : 1.0 + Math.sin(t * 2.0) * 0.03;
+      const airFade = Math.max(0.0, 1.0 - pos.current.y * 0.45);
       const shadowScale = Math.max(0.2, (1.0 - pos.current.y * 0.2)) * pulse;
       shadowRef.current.scale.set(shadowScale, shadowScale, 1);
       if (shadowRef.current.children[0]?.material) {
-        shadowRef.current.children[0].material.opacity = 0.45 * airFade;
+        shadowRef.current.children[0].material.opacity = 0.88 * airFade;
       }
       if (shadowRef.current.children[1]?.material) {
-        shadowRef.current.children[1].material.opacity = 0.35 * airFade;
+        shadowRef.current.children[1].material.opacity = 0.80 * airFade;
       }
     }
 
@@ -337,26 +337,26 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
         </group>
       </group>
 
-      {/* Ethereal Angelic Bioluminescent Tiptoe Aura at Water Surface */}
+      {/* Thin Crisp Angelic Water Contact Rings (Zero filled circles) */}
       <group ref={shadowRef} position={[0, 0.010, 0]}>
-        {/* Outer soft glowing cyan-blue ring */}
+        {/* Primary thin crisp contact ring */}
         <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.22, 0.38, 36]} />
+          <ringGeometry args={[0.22, 0.245, 36]} />
           <meshBasicMaterial
             color="#38bdf8"
             transparent
-            opacity={0.45}
+            opacity={0.88}
             side={THREE.DoubleSide}
             depthWrite={false}
           />
         </mesh>
-        {/* Inner delicate celestial aqua-white tiptoe pool */}
+        {/* Inner fine tiptoe hairline ring */}
         <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <circleGeometry args={[0.22, 28]} />
+          <ringGeometry args={[0.12, 0.138, 28]} />
           <meshBasicMaterial
             color="#a5f3fc"
             transparent
-            opacity={0.35}
+            opacity={0.80}
             side={THREE.DoubleSide}
             depthWrite={false}
           />

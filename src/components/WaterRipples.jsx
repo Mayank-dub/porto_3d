@@ -38,10 +38,10 @@ const rippleFragmentShader = /* glsl */ `
   varying float vAlpha;
 
   // Bioluminescent Color Palette
-  uniform vec3 uColorCore;    // Radiant celestial white-aqua: vec3(0.65, 0.95, 0.99)
-  uniform vec3 uColorBio;     // Vibrant bioluminescent cyan: vec3(0.13, 0.83, 0.94)
-  uniform vec3 uColorDeep;    // Deep marine twilight blue:  vec3(0.01, 0.52, 0.78)
-  uniform vec3 uColorSunset;  // Golden-peach sunset gleam:  vec3(1.0, 0.84, 0.65)
+  uniform vec3 uColorCore;    // Incandescent white-cyan core: vec3(0.92, 0.98, 1.0)
+  uniform vec3 uColorBio;     // Vibrant electric cyan:       vec3(0.05, 0.88, 0.98)
+  uniform vec3 uColorDeep;    // Crisp marine azure outline:   vec3(0.02, 0.48, 0.82)
+  uniform vec3 uColorSunset;  // Golden-peach sunset gleam:   vec3(1.0, 0.86, 0.68)
 
   void main() {
     if (vAlpha <= 0.001) discard;
@@ -50,47 +50,42 @@ const rippleFragmentShader = /* glsl */ `
     float r = length(p);
     if (r > 1.0) discard;
 
-    // Outer edge soft Gaussian feathering (smoothly vanishes before geometry boundary)
-    float feather = smoothstep(1.0, 0.70, r);
-
-    // Wavefront expansion: non-linear ease-out to mimic water surface tension
     float pWave = clamp(vProgress, 0.0, 1.0);
-    float frontR = mix(0.06, 0.94, pow(pWave, 0.64));
+    // Outer expanding wavefront (gently decelerates via water surface tension)
+    float frontR = mix(0.08, 0.94, pow(pWave, 0.66));
 
-    // 1. Primary delicate angel tiptoe crest
+    // 1. Primary THIN crisp ripple line (hairline width in UV space)
+    float thick1 = mix(0.015, 0.022, pWave);
     float d1 = abs(r - frontR);
-    float crest1 = exp(-d1 * d1 * 95.0);
+    float ring1 = smoothstep(thick1, 0.0, d1);
 
-    // 2. Secondary harmonic capillary ripple trailing right behind
-    float d2 = abs(r - frontR * 0.74);
-    float crest2 = exp(-d2 * d2 * 75.0) * 0.52;
+    // 2. Secondary THIN trailing harmonic ripple line
+    float thick2 = mix(0.010, 0.016, pWave);
+    float d2 = abs(r - frontR * 0.76);
+    float ring2 = smoothstep(thick2, 0.0, d2) * 0.72;
 
-    // 3. Tertiary ultra-fine capillary wake
-    float d3 = abs(r - frontR * 0.48);
-    float crest3 = exp(-d3 * d3 * 60.0) * 0.28;
+    // Combine thin rings with strict zero fill inside (completely hollow, no translucent circle)
+    float lineIntensity = max(ring1, ring2);
+    if (lineIntensity <= 0.005) discard;
 
-    float totalRipples = crest1 + crest2 + crest3;
+    // High opacity color modulation:
+    // Center of the thin line is brilliant incandescent white-cyan, edges are electric cyan/azure
+    float corePeak = pow(lineIntensity, 2.2);
+    vec3 col = mix(uColorDeep, uColorBio, lineIntensity);
+    col = mix(col, uColorCore, corePeak * 0.90);
 
-    // 4. Soft bioluminescent foot contact pool (glowing water pool where the angel tiptoed)
-    float footPool = exp(-r * r * 16.0) * smoothstep(0.85, 0.0, pWave) * 0.75;
-
-    // 5. Bioluminescent Creature Color Blending:
-    // Core is incandescent aqua, grading to electric cyan and deep azure
-    vec3 bioColor = mix(uColorDeep, uColorBio, crest1 * 0.75 + footPool * 0.85);
-    bioColor = mix(bioColor, uColorCore, pow(crest1, 1.8) * 0.7 + footPool * 0.6);
-
-    // Delicate sunset golden peach sheen along ripple crests facing the 5pm sun (-X, -Z)
+    // Delicate golden-peach gleam along sun-facing crest arc (-X, -Z)
     vec2 radialDir = r > 0.001 ? normalize(p) : vec2(0.0, 1.0);
     vec2 sunAzimuth = normalize(vec2(-0.68, -0.73));
     float sunFacing = max(dot(radialDir, sunAzimuth), 0.0);
-    vec3 sunsetGleam = uColorSunset * (crest1 * 0.35 + crest2 * 0.20) * (0.35 + 0.65 * sunFacing);
+    col += uColorSunset * (corePeak * 0.40 * (0.35 + 0.65 * sunFacing));
 
-    vec3 finalColor = bioColor + sunsetGleam;
+    // Highly OPAQUE, distinct Ghibli line presence
+    // Stays solid and clearly visible, fading out only toward the end of expansion
+    float lineFade = 1.0 - pow(pWave, 2.5);
+    float alpha = lineIntensity * vAlpha * lineFade * 0.98;
 
-    // Final alpha calculation with organic feathering
-    float waveAlpha = (totalRipples * 0.85 + footPool) * vAlpha * feather;
-
-    gl_FragColor = vec4(finalColor, waveAlpha);
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
   }
 `;
 
@@ -217,10 +212,10 @@ export default function WaterRipples({ playerPosRef, isMovingRef, isGroundedRef 
       vertexShader: rippleVertexShader,
       fragmentShader: rippleFragmentShader,
       uniforms: {
-        uColorCore: { value: new THREE.Color(0.65, 0.95, 0.99) },
-        uColorBio: { value: new THREE.Color(0.13, 0.83, 0.94) },
-        uColorDeep: { value: new THREE.Color(0.01, 0.52, 0.78) },
-        uColorSunset: { value: new THREE.Color(1.0, 0.84, 0.65) },
+        uColorCore: { value: new THREE.Color(0.92, 0.98, 1.0) },
+        uColorBio: { value: new THREE.Color(0.05, 0.88, 0.98) },
+        uColorDeep: { value: new THREE.Color(0.02, 0.48, 0.82) },
+        uColorSunset: { value: new THREE.Color(1.0, 0.86, 0.68) },
       },
       transparent: true,
       depthWrite: false,
@@ -248,8 +243,8 @@ export default function WaterRipples({ playerPosRef, isMovingRef, isGroundedRef 
     });
   }, []);
 
-  // Helper function to spawn a soft tiptoe ripple
-  const spawnRipple = (x, z, intensity = 0.85, maxLife = 1.8, maxRadius = 1.4) => {
+  // Helper function to spawn a thin, crisp, opaque ripple
+  const spawnRipple = (x, z, intensity = 0.98, maxLife = 1.6, maxRadius = 1.35) => {
     const r = ripplePool[nextRippleIndex.current];
     r.active = true;
     r.x = x;
@@ -335,27 +330,27 @@ export default function WaterRipples({ playerPosRef, isMovingRef, isGroundedRef 
         const footX = pPos.x + Math.cos(lateralAngle) * (footSpread * footSide.current);
         const footZ = pPos.z - Math.sin(lateralAngle) * (footSpread * footSide.current);
 
-        // Spawn soft Ghibli ripple & awaken bioluminescent plankton
-        spawnRipple(footX, footZ, 0.88, 1.7, 1.45);
-        spawnBioluminescentCreatures(footX, footZ, 8, 12, 0.18);
+        // Spawn thin, crisp, high-opacity Ghibli ripple & awaken bioluminescent plankton
+        spawnRipple(footX, footZ, 0.98, 1.6, 1.35);
+        spawnBioluminescentCreatures(footX, footZ, 8, 12, 0.16);
       }
     } else {
       accumulatedDist.current = 0;
     }
 
-    // Idle Angel Breathing: delicate, faint bioluminescent micro-pulse when standing on water
+    // Idle Angel Breathing: delicate thin micro-pulse when standing on water
     if (isGrounded && !isMoving) {
       if (t - lastIdlePulseTime.current > 2.4) {
         lastIdlePulseTime.current = t;
-        spawnRipple(pPos.x, pPos.z, 0.42, 2.3, 1.15);
-        spawnBioluminescentCreatures(pPos.x, pPos.z, 4, 6, 0.14);
+        spawnRipple(pPos.x, pPos.z, 0.65, 2.0, 1.1);
+        spawnBioluminescentCreatures(pPos.x, pPos.z, 4, 6, 0.12);
       }
     }
 
-    // Jump Landing: angel gently touches back down on the water surface
+    // Jump Landing: angel touches back down on water surface with crisp expanding wave
     if (!wasGrounded.current && isGrounded) {
-      spawnRipple(pPos.x, pPos.z, 1.15, 2.0, 1.8);
-      spawnBioluminescentCreatures(pPos.x, pPos.z, 14, 18, 0.32);
+      spawnRipple(pPos.x, pPos.z, 1.0, 1.9, 1.75);
+      spawnBioluminescentCreatures(pPos.x, pPos.z, 14, 18, 0.30);
     }
 
     wasGrounded.current = isGrounded;
@@ -383,10 +378,10 @@ export default function WaterRipples({ playerPosRef, isMovingRef, isGroundedRef 
           } else {
             const progress = r.life / r.maxLife;
             r.progress = progress;
-            // Soft exponential expansion
-            const currentRadius = THREE.MathUtils.lerp(0.15, r.maxRadius, Math.pow(progress, 0.65));
-            // Organic fade-out: peaks softly near start, decays peacefully
-            const fade = Math.pow(1.0 - progress, 1.25);
+            // Progressive expansion with surface tension deceleration
+            const currentRadius = THREE.MathUtils.lerp(0.10, r.maxRadius, Math.pow(progress, 0.66));
+            // High-opacity persistence: stays solid and crisp for most of the lifetime
+            const fade = Math.pow(1.0 - progress, 0.75);
             r.opacity = r.baseOpacity * fade;
 
             dummy.position.set(r.x, 0.008, r.z);
