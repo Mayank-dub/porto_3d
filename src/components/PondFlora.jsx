@@ -563,6 +563,60 @@ export function PondFlora({ playerRef, pondRadius = 17 }) {
       });
     }
 
+    // Initial Relaxation: Guarantee zero overlapping at resting home positions
+    const relaxationIterations = 28;
+    for (let iter = 0; iter < relaxationIterations; iter++) {
+      for (let i = 0; i < FLOWER_COUNT; i++) {
+        const fA = mainList[i];
+        for (let j = i + 1; j < FLOWER_COUNT; j++) {
+          const fB = mainList[j];
+          const dx = fA.homeX - fB.homeX;
+          const dz = fA.homeZ - fB.homeZ;
+          const distSq = dx * dx + dz * dz;
+          // Minimum non-overlap clearance based on their respective scales
+          const minDist = (fA.scale + fB.scale) * 0.285;
+          const minDistSq = minDist * minDist;
+
+          if (distSq < minDistSq && distSq > 0.0001) {
+            const dist = Math.sqrt(distSq);
+            const push = (minDist - dist) * 0.52;
+            const nx = dx / dist;
+            const nz = dz / dist;
+            fA.homeX += nx * push;
+            fA.homeZ += nz * push;
+            fB.homeX -= nx * push;
+            fB.homeZ -= nz * push;
+          }
+        }
+
+        // Keep inside pond perimeter and outside player spawn center
+        const centerDist = Math.hypot(fA.homeX, fA.homeZ);
+        if (centerDist < 2.2) {
+          const angle = Math.atan2(fA.homeZ, fA.homeX);
+          fA.homeX = Math.cos(angle) * 2.25;
+          fA.homeZ = Math.sin(angle) * 2.25;
+        } else if (centerDist > pondRadius - 1.2) {
+          const angle = Math.atan2(fA.homeZ, fA.homeX);
+          fA.homeX = Math.cos(angle) * (pondRadius - 1.2);
+          fA.homeZ = Math.sin(angle) * (pondRadius - 1.2);
+        }
+
+        // Keep clear of FlowerWord centerpiece at [0, -4.8]
+        const dWord = Math.hypot(fA.homeX - 0, fA.homeZ - (-4.8));
+        if (dWord < 2.6) {
+          const angle = Math.atan2(fA.homeZ - (-4.8), fA.homeX - 0);
+          fA.homeX = 0 + Math.cos(angle) * 2.65;
+          fA.homeZ = -4.8 + Math.sin(angle) * 2.65;
+        }
+      }
+    }
+
+    // Set initial positions to relaxed non-overlapping home coordinates
+    for (let i = 0; i < FLOWER_COUNT; i++) {
+      mainList[i].x = mainList[i].homeX;
+      mainList[i].z = mainList[i].homeZ;
+    }
+
     const miniList = [];
     for (let i = 0; i < MINI_BLOSSOM_COUNT; i++) {
       const angle = Math.random() * Math.PI * 2;
@@ -580,6 +634,50 @@ export function PondFlora({ playerRef, pondRadius = 17 }) {
         rotY: Math.random() * Math.PI * 2,
         scale: 0.7 + Math.random() * 0.45,
       });
+    }
+
+    // Mini Blossom Relaxation: ensure mini blossoms don't overlap with large lotuses or each other
+    for (let iter = 0; iter < 12; iter++) {
+      for (let i = 0; i < MINI_BLOSSOM_COUNT; i++) {
+        const m = miniList[i];
+        // Clear away from main lotus pads
+        for (let j = 0; j < FLOWER_COUNT; j++) {
+          const f = mainList[j];
+          const dx = m.homeX - f.homeX;
+          const dz = m.homeZ - f.homeZ;
+          const distSq = dx * dx + dz * dz;
+          const minDist = f.scale * 0.32 + m.scale * 0.12;
+          if (distSq < minDist * minDist && distSq > 0.0001) {
+            const dist = Math.sqrt(distSq);
+            const push = minDist - dist;
+            m.homeX += (dx / dist) * push;
+            m.homeZ += (dz / dist) * push;
+          }
+        }
+        // Clear away from other mini blossoms
+        for (let j = i + 1; j < MINI_BLOSSOM_COUNT; j++) {
+          const m2 = miniList[j];
+          const dx = m.homeX - m2.homeX;
+          const dz = m.homeZ - m2.homeZ;
+          const distSq = dx * dx + dz * dz;
+          const minDist = (m.scale + m2.scale) * 0.15;
+          if (distSq < minDist * minDist && distSq > 0.0001) {
+            const dist = Math.sqrt(distSq);
+            const push = (minDist - dist) * 0.5;
+            const nx = dx / dist;
+            const nz = dz / dist;
+            m.homeX += nx * push;
+            m.homeZ += nz * push;
+            m2.homeX -= nx * push;
+            m2.homeZ -= nz * push;
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < MINI_BLOSSOM_COUNT; i++) {
+      miniList[i].x = miniList[i].homeX;
+      miniList[i].z = miniList[i].homeZ;
     }
 
     return {
@@ -680,7 +778,100 @@ export function PondFlora({ playerRef, pondRadius = 17 }) {
     const pPos = playerRef?.current?.position || playerRef?.current;
     const pushRadius = 1.15; // Distance at which character pushes flowers aside
 
-    // Update 160 Main Ghibli Lotuses + Pads + Shadows + Neonic Water Reflections
+    // ==========================================
+    // 1. UPDATE MAIN FLOWERS: Dynamics & Repulsion
+    // ==========================================
+    for (let i = 0; i < FLOWER_COUNT; i++) {
+      const f = flowers[i];
+
+      // Touch Repulsion from Player
+      if (pPos && pPos.y < 1.3) {
+        const dx = f.x - pPos.x;
+        const dz = f.z - pPos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < pushRadius && dist > 0.001) {
+          const strength = ((pushRadius - dist) / pushRadius) * 16.0 * dt;
+          f.vx += (dx / dist) * strength;
+          f.vz += (dz / dist) * strength;
+        }
+      }
+
+      // Underwater Stem Spring Return + Damping
+      f.vx += (f.homeX - f.x) * 2.0 * dt;
+      f.vz += (f.homeZ - f.z) * 2.0 * dt;
+      const damping = Math.exp(-3.2 * dt);
+      f.vx *= damping;
+      f.vz *= damping;
+      f.x += f.vx * dt;
+      f.z += f.vz * dt;
+    }
+
+    // ==========================================
+    // 2. INTER-LOTUS MUTUAL SHIFTING & NON-OVERLAP COLLISION
+    // ==========================================
+    // 2 relaxation passes ensure rigid collision resolution and momentum transfer
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < FLOWER_COUNT; i++) {
+        const fA = flowers[i];
+        for (let j = i + 1; j < FLOWER_COUNT; j++) {
+          const fB = flowers[j];
+          const dx = fB.x - fA.x;
+          if (dx > 1.35 || dx < -1.35) continue; // Rapid AABB spatial rejection
+          const dz = fB.z - fA.z;
+          if (dz > 1.35 || dz < -1.35) continue;
+
+          const distSq = dx * dx + dz * dz;
+          // Radius calculation ensuring lily pad disks and petals never clip
+          const minDist = (fA.scale + fB.scale) * 0.295;
+          const minDistSq = minDist * minDist;
+
+          if (distSq < minDistSq && distSq > 0.00001) {
+            const dist = Math.sqrt(distSq);
+            const overlap = minDist - dist;
+            const nx = dx / dist;
+            const nz = dz / dist;
+
+            // Direct positional shift: push both lotuses apart equally so they never overlap
+            fA.x -= nx * overlap * 0.5;
+            fA.z -= nz * overlap * 0.5;
+            fB.x += nx * overlap * 0.5;
+            fB.z += nz * overlap * 0.5;
+
+            // Momentum transfer: lotuses shift each other with water drag wake
+            if (pass === 0) {
+              const impulse = overlap * 18.0 * dt;
+              fA.vx -= nx * impulse;
+              fA.vz -= nz * impulse;
+              fB.vx += nx * impulse;
+              fB.vz += nz * impulse;
+            }
+          }
+        }
+
+        // Boundary constraints: keep inside pond and outside obstacles
+        const centerDist = Math.hypot(fA.x, fA.z);
+        if (centerDist < 2.1) {
+          const angle = Math.atan2(fA.z, fA.x);
+          fA.x = Math.cos(angle) * 2.1;
+          fA.z = Math.sin(angle) * 2.1;
+        } else if (centerDist > pondRadius - 1.1) {
+          const angle = Math.atan2(fA.z, fA.x);
+          fA.x = Math.cos(angle) * (pondRadius - 1.1);
+          fA.z = Math.sin(angle) * (pondRadius - 1.1);
+        }
+
+        const dWord = Math.hypot(fA.x, fA.z - (-4.8));
+        if (dWord < 2.5) {
+          const angle = Math.atan2(fA.z - (-4.8), fA.x);
+          fA.x = Math.cos(angle) * 2.5;
+          fA.z = -4.8 + Math.sin(angle) * 2.5;
+        }
+      }
+    }
+
+    // ==========================================
+    // 3. RENDER / MATRIX UPDATE: Main Ghibli Lotuses
+    // ==========================================
     if (
       pinkMeshRef.current &&
       blueMeshRef.current &&
@@ -692,28 +883,7 @@ export function PondFlora({ playerRef, pondRadius = 17 }) {
       for (let i = 0; i < FLOWER_COUNT; i++) {
         const f = flowers[i];
 
-        // 1. Touch Repulsion from Player
-        if (pPos && pPos.y < 1.3) {
-          const dx = f.x - pPos.x;
-          const dz = f.z - pPos.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist < pushRadius && dist > 0.001) {
-            const strength = ((pushRadius - dist) / pushRadius) * 16.0 * dt;
-            f.vx += (dx / dist) * strength;
-            f.vz += (dz / dist) * strength;
-          }
-        }
-
-        // 2. Underwater Stem Spring Return + Damping
-        f.vx += (f.homeX - f.x) * 2.0 * dt;
-        f.vz += (f.homeZ - f.z) * 2.0 * dt;
-        const damping = Math.exp(-3.2 * dt);
-        f.vx *= damping;
-        f.vz *= damping;
-        f.x += f.vx * dt;
-        f.z += f.vz * dt;
-
-        // 3. Natural Water Bobbing & Wave Tilt
+        // Natural Water Bobbing & Wave Tilt
         const bobY = 0.015 + Math.sin(t * 1.8 + f.phase) * 0.012;
         const tiltX = Math.sin(t * 1.4 + f.phase) * 0.055 + f.vz * 0.12;
         const tiltZ = Math.cos(t * 1.3 + f.phase) * 0.055 - f.vx * 0.12;
@@ -753,7 +923,7 @@ export function PondFlora({ playerRef, pondRadius = 17 }) {
           shadowMeshRef.current.setMatrixAt(i, dummy.matrix);
         }
 
-        // 4. Update Directional Neonic Water Reflection slightly visible on one side of the water
+        // Update Directional Neonic Water Reflection slightly visible on one side of the water
         const reflX = f.x + f.padOffsetX + 0.12;
         const reflZ = f.z + f.padOffsetZ + 0.22;
         const glowPulse = 1.0 + Math.sin(t * 2.4 + f.phase) * 0.12;
@@ -772,7 +942,9 @@ export function PondFlora({ playerRef, pondRadius = 17 }) {
       glowMeshRef.current.instanceMatrix.needsUpdate = true;
     }
 
-    // Update Floating Mini Blossoms
+    // ==========================================
+    // 4. FLOATING MINI BLOSSOMS: Dynamics & Repulsion
+    // ==========================================
     if (miniMeshRef.current) {
       for (let i = 0; i < MINI_BLOSSOM_COUNT; i++) {
         const m = minis[i];
@@ -794,6 +966,27 @@ export function PondFlora({ playerRef, pondRadius = 17 }) {
         m.vz *= damping;
         m.x += m.vx * dt;
         m.z += m.vz * dt;
+
+        // Repel from nearby large lotuses so petals don't float inside lotus pads
+        for (let j = 0; j < FLOWER_COUNT; j++) {
+          const f = flowers[j];
+          const dx = m.x - f.x;
+          if (dx > 0.8 || dx < -0.8) continue;
+          const dz = m.z - f.z;
+          if (dz > 0.8 || dz < -0.8) continue;
+          const distSq = dx * dx + dz * dz;
+          const minDist = f.scale * 0.31 + m.scale * 0.12;
+          if (distSq < minDist * minDist && distSq > 0.0001) {
+            const dist = Math.sqrt(distSq);
+            const overlap = minDist - dist;
+            const nx = dx / dist;
+            const nz = dz / dist;
+            m.x += nx * overlap;
+            m.z += nz * overlap;
+            m.vx += nx * overlap * 22.0 * dt;
+            m.vz += nz * overlap * 22.0 * dt;
+          }
+        }
 
         dummy.position.set(m.x, 0.012 + Math.sin(t * 2.2 + m.phase) * 0.01, m.z);
         dummy.rotation.set(0, m.rotY + t * 0.25, 0);
