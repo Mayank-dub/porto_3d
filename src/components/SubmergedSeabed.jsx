@@ -721,6 +721,45 @@ export function SubmergedSeabed({ playerRef }) {
         phase,
         color: kelpPalette[kIdx % kelpPalette.length],
       });
+
+      // Small river pebbles of varying sizes clustered naturally around each kelp clump holdfast
+      const pebbleCount = 3 + (kIdx % 4); // 3 to 6 pebbles per kelp
+      for (let p = 0; p < pebbleCount; p++) {
+        // 3 organic size tiers: tiny (0.07-0.10m), medium (0.12-0.17m), anchor pebble (0.19-0.24m)
+        const sizeTier = p % 3;
+        let pScale;
+        if (sizeTier === 0) {
+          pScale = 0.07 + ((kIdx + p) % 3) * 0.015;
+        } else if (sizeTier === 1) {
+          pScale = 0.12 + ((kIdx + p) % 3) * 0.025;
+        } else {
+          pScale = 0.19 + ((kIdx + p) % 3) * 0.025;
+        }
+
+        const pAngle = (p / pebbleCount) * Math.PI * 2 + ((kIdx * 1.4 + p * 0.9) % 1.2) - 0.6;
+        const pDist = 0.14 + (p % 3) * 0.08 + ((kIdx + p) % 3) * 0.04; // 0.14m to 0.34m from kelp base
+        const px = kx + Math.cos(pAngle) * pDist;
+        const pz = kz + Math.sin(pAngle) * pDist;
+        const py = getBedElevation(px, pz) + pScale * 0.06;
+
+        dummy.position.set(px, py, pz);
+        dummy.rotation.set(
+          (p % 3) * 0.14,
+          (kIdx * 1.9 + p * 1.5) % (Math.PI * 2),
+          (p % 2) * 0.14
+        );
+        dummy.scale.set(
+          pScale * (1.18 + (p % 2) * 0.14),
+          pScale * 0.56,
+          pScale * (1.06 + (p % 3) * 0.10)
+        );
+        dummy.updateMatrix();
+
+        stones.push({
+          matrix: dummy.matrix.clone(),
+          color: stonePalette[(kIdx + p + 1) % stonePalette.length],
+        });
+      }
     });
 
     return { stoneInstances: stones, plantInstances: plants, kelpInstances: kelps };
@@ -1041,8 +1080,9 @@ export function SubmergedSeabed({ playerRef }) {
         />
       </mesh>
 
-      {/* 2. Clustered Rocks Formations InstancedMesh */}
+      {/* 2. Clustered Rocks Formations & Kelp Holdfast Pebbles InstancedMesh */}
       <instancedMesh
+        key={`stones-${stoneInstances.length}`}
         ref={stonesMeshRef}
         args={[stoneGeo, stoneMat, stoneInstances.length]}
         frustumCulled={false}
