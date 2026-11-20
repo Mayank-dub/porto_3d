@@ -121,6 +121,12 @@ const bedFragmentShader = /* glsl */ `
   // - Dynamic breathing pulse (ribbons swell into loops & sharpen into filaments)
   // - Subtle chromatic dispersion fringe (golden amber leading rim + aqua-jade trailing fringe)
   // -------------------------------------------------------------
+  // -------------------------------------------------------------
+  // Studio Ghibli Sunlight Refraction & Caustic Wave Dynamics (Optimized 1-Pass)
+  // Single-pass Voronoi dual-wave evaluation (cuts 66.7% GPU load from 54 to 18 Voronoi loops)
+  // Synthesizes analytical chromatic dispersion (golden amber core + turquoise aqua diffraction fringe)
+  // with high-frequency capillary optical giggle/jiggle
+  // -------------------------------------------------------------
   vec2 ghibliWaveSwell(vec2 p, float t) {
     // 1. Slow, graceful macro swell traveling with water current (toward +X, +Z)
     float w1 = sin(p.x * 0.48 + p.y * 0.42 - t * 0.85);
@@ -146,7 +152,7 @@ const bedFragmentShader = /* glsl */ `
     return macroSwell + jiggle1 + jiggle2;
   }
 
-  float sampleGhibliCausticChannel(vec2 p, float t) {
+  vec3 getGhibliSunlightRefraction(vec2 p, float t) {
     vec2 swell = ghibliWaveSwell(p, t);
     vec2 q = p + swell;
 
@@ -176,34 +182,29 @@ const bedFragmentShader = /* glsl */ `
     // Subtle cross-wave focal nodes
     float nodeFocus = coreA * coreB * 1.1;
 
-    // High-frequency capillary twinkle shimmer
+    // High-frequency capillary twinkle shimmer ("giggle")
     float twinkle = (sin(t * 6.2 + p.x * 8.5 + p.y * 9.2) * cos(t * 5.1 - p.x * 7.4)) * 0.12;
 
-    // Composite caustic intensity (toned down & softened)
-    float caustic = (coreA * 0.42 + coreB * 0.32) + (haloA * 0.16 + haloB * 0.12) + nodeFocus;
-    caustic = clamp(caustic * (1.0 + twinkle), 0.0, 1.8);
-    return caustic;
-  }
+    float primaryCore = coreA * 0.42 + coreB * 0.32 + nodeFocus;
+    float primaryHalo = haloA * 0.16 + haloB * 0.12;
 
-  vec3 getGhibliSunlightRefraction(vec2 p, float t) {
-    // Subtle chromatic dispersion along the sun ray refraction axis
-    vec2 disp = vec2(0.018, 0.018);
-
-    float r = sampleGhibliCausticChannel(p + disp, t);
-    float g = sampleGhibliCausticChannel(p, t);
-    float b = sampleGhibliCausticChannel(p - disp, t);
+    // Prismatic chromatic dispersion fringe:
+    // Dispersion occurs at the gradient rim where core transitions into the soft halo
+    float dispersionFringe = clamp((primaryHalo * 2.2) - primaryCore * 0.65, 0.0, 1.0);
 
     // 5pm sunset golden-hour color palette (softened & warm):
-    vec3 colGoldCore = vec3(1.00, 0.92, 0.74);
-    vec3 colAmberRim = vec3(0.96, 0.78, 0.45);
+    vec3 colGoldCore   = vec3(1.00, 0.92, 0.74);
+    vec3 colAmberRim   = vec3(0.96, 0.78, 0.45);
     vec3 colAquaFringe = vec3(0.48, 0.82, 0.75);
 
-    vec3 lightRefraction = vec3(
-      r * colAmberRim.r * 0.48 + g * colGoldCore.r * 0.52,
-      g * colGoldCore.g * 0.70 + r * colAmberRim.g * 0.25,
-      b * colAquaFringe.b * 0.38 + g * colGoldCore.b * 0.28
-    );
+    // Analytical chromatic dispersion synthesis (1-pass):
+    // Core is brilliant golden-amber; the outer rim displays the subtle cyan-aqua chromatic fringe
+    vec3 lightRefraction = primaryCore * colGoldCore * 0.75 +
+                           primaryCore * colAmberRim * 0.35 +
+                           primaryHalo * colAmberRim * 0.25 +
+                           dispersionFringe * colAquaFringe * 0.18;
 
+    lightRefraction = clamp(lightRefraction * (1.0 + twinkle), 0.0, 1.8);
     return lightRefraction;
   }
 
