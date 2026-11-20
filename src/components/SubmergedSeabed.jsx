@@ -114,18 +114,33 @@ const bedFragmentShader = /* glsl */ `
   // Studio Ghibli Sunlight Refraction & Caustic Wave Dynamics
   // Simulates shallow water refraction:
   // - Dual wave interference (macro ribbon swell + micro filigree)
-  // - Sinuous fluid domain swell matching surface wave direction
+  // - High-frequency capillary wave optical jiggle / tremble ("giggle" effect like real water)
   // - Dynamic breathing pulse (ribbons swell into loops & sharpen into filaments)
-  // - Chromatic dispersion fringe (golden amber leading rim + aqua-jade trailing fringe)
+  // - Subtle chromatic dispersion fringe (golden amber leading rim + aqua-jade trailing fringe)
   // -------------------------------------------------------------
   vec2 ghibliWaveSwell(vec2 p, float t) {
-    float w1 = sin(p.x * 0.48 + p.y * 0.42 - t * 0.95);
-    float w2 = cos(p.x * 0.35 - p.y * 0.55 + t * 0.75);
-    float w3 = sin(p.x * 0.82 + p.y * 0.28 - t * 1.25);
-    return vec2(
-      w1 * 0.22 + w2 * 0.12 + w3 * 0.06,
-      w1 * 0.18 - w2 * 0.14 + w3 * 0.06
+    // 1. Slow, graceful macro swell traveling with water current (toward +X, +Z)
+    float w1 = sin(p.x * 0.48 + p.y * 0.42 - t * 0.85);
+    float w2 = cos(p.x * 0.35 - p.y * 0.55 + t * 0.65);
+    float w3 = sin(p.x * 0.82 + p.y * 0.28 - t * 1.10);
+    vec2 macroSwell = vec2(
+      w1 * 0.16 + w2 * 0.09 + w3 * 0.05,
+      w1 * 0.13 - w2 * 0.11 + w3 * 0.05
     );
+
+    // 2. High-frequency capillary wave optical "jiggle / tremble" (lifelike liquid shimmering)
+    // Fast frequencies (4.2 - 7.5 rad/s) & fine spatial vibration (9.0 - 18.0 rad/m)
+    vec2 jiggle1 = vec2(
+      sin(p.y * 11.5 + t * 5.2) * cos(p.x * 9.2 + t * 4.1),
+      cos(p.x * 10.8 - t * 4.8) * sin(p.y * 8.6 + t * 3.9)
+    ) * 0.022;
+
+    vec2 jiggle2 = vec2(
+      sin((p.x + p.y) * 17.5 + t * 7.4),
+      cos((p.x - p.y) * 15.2 - t * 6.8)
+    ) * 0.011;
+
+    return macroSwell + jiggle1 + jiggle2;
   }
 
   float sampleGhibliCausticChannel(vec2 p, float t) {
@@ -134,55 +149,56 @@ const bedFragmentShader = /* glsl */ `
 
     // Macro ribbon grid: scale ~ 0.95 (primary fluid bands)
     vec2 gridA = q * 0.95;
-    vec2 fA = voronoiF1F2(gridA, t * 0.65);
+    vec2 fA = voronoiF1F2(gridA, t * 0.55);
     float distA = fA.y - fA.x; // distance to cell boundary
 
     // Micro filigree grid: scale ~ 1.65, rotated for cross-wave interference
-    vec2 gridB = komorebiRot(q * 1.65, 0.65) + vec2(-t * 0.08, t * 0.10);
-    vec2 fB = voronoiF1F2(gridB, t * 0.85 + 1.8);
+    vec2 gridB = komorebiRot(q * 1.65, 0.65) + vec2(-t * 0.07, t * 0.08);
+    vec2 fB = voronoiF1F2(gridB, t * 0.75 + 1.8);
     float distB = fB.y - fB.x;
 
     // Breathing pulse: wave crests pinch and widen ribbons rhythmically
-    float breathe = sin(t * 1.4 + p.x * 0.5 - p.y * 0.45) * 0.5 + 0.5;
-    float widthA = mix(0.045, 0.095, breathe);
-    float widthB = mix(0.040, 0.080, 1.0 - breathe);
+    float breathe = sin(t * 1.25 + p.x * 0.5 - p.y * 0.45) * 0.5 + 0.5;
+    float widthA = mix(0.040, 0.080, breathe);
+    float widthB = mix(0.035, 0.070, 1.0 - breathe);
 
     // Sharp luminous core filaments
     float coreA = 1.0 - smoothstep(0.0, widthA, distA);
     float coreB = 1.0 - smoothstep(0.0, widthB, distB);
 
-    // Warm radiant halos
-    float haloA = 1.0 - smoothstep(0.02, widthA * 2.8, distA);
-    float haloB = 1.0 - smoothstep(0.02, widthB * 2.8, distB);
+    // Soft radiant halos
+    float haloA = 1.0 - smoothstep(0.01, widthA * 2.5, distA);
+    float haloB = 1.0 - smoothstep(0.01, widthB * 2.5, distB);
 
-    // Cross-wave interference focal nodes (where diamond bands intersect)
-    float nodeFocus = coreA * coreB * 2.4;
+    // Subtle cross-wave focal nodes
+    float nodeFocus = coreA * coreB * 1.1;
 
-    // Composite caustic intensity
-    float caustic = (coreA * 0.55 + coreB * 0.45) + (haloA * 0.25 + haloB * 0.20) + nodeFocus;
+    // High-frequency capillary twinkle shimmer
+    float twinkle = (sin(t * 6.2 + p.x * 8.5 + p.y * 9.2) * cos(t * 5.1 - p.x * 7.4)) * 0.12;
+
+    // Composite caustic intensity (toned down & softened)
+    float caustic = (coreA * 0.42 + coreB * 0.32) + (haloA * 0.16 + haloB * 0.12) + nodeFocus;
+    caustic = clamp(caustic * (1.0 + twinkle), 0.0, 1.8);
     return caustic;
   }
 
   vec3 getGhibliSunlightRefraction(vec2 p, float t) {
     // Subtle chromatic dispersion along the sun ray refraction axis
-    vec2 disp = vec2(0.022, 0.022);
+    vec2 disp = vec2(0.018, 0.018);
 
     float r = sampleGhibliCausticChannel(p + disp, t);
     float g = sampleGhibliCausticChannel(p, t);
     float b = sampleGhibliCausticChannel(p - disp, t);
 
-    // 5pm sunset golden-hour color palette:
-    // Core: luminous warm golden cream
-    vec3 colGoldCore = vec3(1.00, 0.92, 0.72);
-    // Outer edge: warm sunset peach-amber
-    vec3 colAmberRim = vec3(0.98, 0.76, 0.38);
-    // Trailing edge: delicate Studio Ghibli aqua-jade watercolor dispersion fringe
-    vec3 colAquaFringe = vec3(0.42, 0.82, 0.74);
+    // 5pm sunset golden-hour color palette (softened & warm):
+    vec3 colGoldCore = vec3(1.00, 0.92, 0.74);
+    vec3 colAmberRim = vec3(0.96, 0.78, 0.45);
+    vec3 colAquaFringe = vec3(0.48, 0.82, 0.75);
 
     vec3 lightRefraction = vec3(
-      r * colAmberRim.r * 0.55 + g * colGoldCore.r * 0.65,
-      g * colGoldCore.g * 0.82 + r * colAmberRim.g * 0.30,
-      b * colAquaFringe.b * 0.48 + g * colGoldCore.b * 0.35
+      r * colAmberRim.r * 0.48 + g * colGoldCore.r * 0.52,
+      g * colGoldCore.g * 0.70 + r * colAmberRim.g * 0.25,
+      b * colAquaFringe.b * 0.38 + g * colGoldCore.b * 0.28
     );
 
     return lightRefraction;
@@ -234,30 +250,28 @@ const bedFragmentShader = /* glsl */ `
 
     vec3 bedColor = mix(colShadedSand, colSunlitSand, komorebi);
 
-    // 3. Studio Ghibli Sunlight Refraction with Fluid Motion Dynamics:
-    // Refraction ribbons wave, breathe, and drift across the pond floor
+    // 3. Studio Ghibli Sunlight Refraction with Capillary Shimmer & Optical Jiggle:
+    // Delicate sunlight refraction ribbons shimmering and giggling across the pond floor
     vec3 refraction = getGhibliSunlightRefraction(p, uTime * 0.75);
 
     // Sun exposure: upper-left sun direction concentrates refractive radiance
     float sunExposure = clamp((-p.x * 0.035 - p.y * 0.035) + 0.72, 0.50, 1.30);
 
-    // Sunlight refraction response under canopy Komorebi:
-    // In sunlit openings: bright, radiant golden-amber refraction ribbons dancing across the brown floor
-    // In canopy shade: soft, ambient turquoise/sky-tinted gentle refraction filigree
-    float sunCausticIntensity = (0.28 + 0.72 * komorebi) * sunExposure;
-    vec3 sunCausticGlow = refraction * (sunCausticIntensity * 0.48);
+    // Reduced intensity: subtle, organic, elegant sunlight refraction ribbons
+    float sunCausticIntensity = (0.22 + 0.78 * komorebi) * sunExposure;
+    vec3 sunCausticGlow = refraction * (sunCausticIntensity * 0.20);
 
-    // Multiplicative bed warming: illuminated sand grains catch warm golden saturation
+    // Soft multiplicative bed warming
     float luma = dot(refraction, vec3(0.299, 0.587, 0.114));
-    bedColor *= (1.0 + luma * 0.35 * komorebi);
+    bedColor *= (1.0 + luma * 0.15 * komorebi);
 
     // Subtle rhythmic ambient surge of the water column
-    float ambientSurge = (sin(p.x * 0.45 + p.y * 0.40 - uTime * 0.55) * 0.5 + 0.5) * 0.05;
+    float ambientSurge = (sin(p.x * 0.45 + p.y * 0.40 - uTime * 0.55) * 0.5 + 0.5) * 0.04;
 
     // Diffuse lighting: full golden diffuse in dappled sun, soft ambient in canopy shade
     float diffFactor = diff * (0.82 + 0.34 * komorebi);
 
-    // Composite final color: rich brown silt bed + dancing sunlight refraction ribbons
+    // Composite final color: rich brown silt bed + delicately jiggling sunlight refraction
     vec3 color = bedColor * (diffFactor + ambientSurge) + sunCausticGlow;
 
     // Horizon fog fade to neutral riverbed silt
@@ -610,12 +624,13 @@ export function SubmergedSeabed({ playerRef }) {
         vec3 coolRock = vec3(0.78, 0.82, 0.88);
         diffuseColor.rgb *= mix(coolRock, warmRock, kLight);
 
-        // Subtle Ghibli sunlight refraction glint across rock and pebble surfaces
+        // Subtle Ghibli sunlight refraction glint across rock and pebble surfaces with capillary jiggle
         vec2 rockP = vStoneWorldPos.xz;
-        float rWave1 = sin(rockP.x * 1.8 + rockP.y * 1.4 - uTime * 1.1);
-        float rWave2 = cos(rockP.x * 1.2 - rockP.y * 1.7 + uTime * 0.9);
-        float rockCaustic = pow(clamp((rWave1 + rWave2) * 0.35 + 0.5, 0.0, 1.0), 2.8);
-        diffuseColor.rgb += vec3(0.98, 0.82, 0.52) * (rockCaustic * 0.18 * (0.25 + 0.75 * kLight));
+        float rJiggle = sin(rockP.x * 12.0 + uTime * 5.4) * 0.08;
+        float rWave1 = sin(rockP.x * 1.8 + rockP.y * 1.4 - uTime * 1.1 + rJiggle);
+        float rWave2 = cos(rockP.x * 1.2 - rockP.y * 1.7 + uTime * 0.9 - rJiggle);
+        float rockCaustic = pow(clamp((rWave1 + rWave2) * 0.35 + 0.5, 0.0, 1.0), 3.0);
+        diffuseColor.rgb += vec3(0.98, 0.84, 0.56) * (rockCaustic * 0.09 * (0.20 + 0.80 * kLight));
         `
       );
     };
