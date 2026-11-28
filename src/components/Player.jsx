@@ -262,10 +262,14 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
       }
     }
 
-    // 7. Isometric 45-Degree Golden-Hour Camera View
+    // 7. Isometric 45-Degree Golden-Hour Camera View with Responsive Aspect Ratio Compensation
+    const aspect = camera.aspect || 1.0;
+    // On portrait mobile devices (aspect < 1.15), pull camera back along the 45-degree ray
+    // so character and pond are scaled naturally rather than looking zoomed-in
+    const mobileZoomFactor = aspect < 1.15 ? Math.min(1.0 + (1.15 - aspect) * 1.35, 2.1) : 1.0;
     const camTargetX = pos.current.x;
-    const camTargetY = pos.current.y + 10.5;
-    const camTargetZ = pos.current.z + 10.0;
+    const camTargetY = pos.current.y + 10.5 * mobileZoomFactor;
+    const camTargetZ = pos.current.z + 10.0 * mobileZoomFactor;
 
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, camTargetX, 1 - Math.exp(-6 * delta));
     camera.position.y = THREE.MathUtils.lerp(camera.position.y, camTargetY, 1 - Math.exp(-6 * delta));

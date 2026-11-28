@@ -638,14 +638,81 @@ html, body, #root {
 @media (max-width: 820px) {
   .top-nav-bar {
     flex-wrap: wrap;
-    border-radius: 18px;
-    margin: 10px 12px;
+    border-radius: 20px;
+    margin: 8px 10px;
+    padding: 8px 14px;
+    gap: 8px;
   }
   .controls-hint {
     display: none;
   }
   .bottom-card-container {
-    width: 95%;
-    margin-bottom: 12px;
+    width: calc(100% - 20px);
+    margin: 0 10px 10px 10px;
+  }
+  .glass-card {
+    padding: 16px 18px;
+    max-height: 65vh;
+  }
+}
+
+@media (max-width: 600px) {
+  .top-nav-bar {
+    margin: 6px 8px;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .branding {
+    gap: 6px;
+  }
+  .brand-name {
+    font-size: 0.86rem;
+  }
+  .brand-sub {
+    font-size: 0.6rem;
+    padding: 1px 6px;
+  }
+  .nav-buttons {
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-bottom: 2px;
+  }
+  .nav-buttons::-webkit-scrollbar {
+    display: none;
+  }
+  .nav-btn {
+    white-space: nowrap;
+    padding: 5px 11px;
+    font-size: 0.74rem;
+    flex-shrink: 0;
+  }
+  .flower-word-pill, .resolution-pill {
+    padding: 3px 8px;
+    font-size: 0.68rem;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .flower-word-btn, .res-btn {
+    padding: 2px 7px;
+    font-size: 0.68rem;
+  }
+  .glass-card {
+    padding: 14px 14px;
+    border-radius: 18px;
+    max-height: 60vh;
+  }
+  .card-title {
+    font-size: 1.2rem;
+  }
+  .card-tagline {
+    font-size: 0.75rem;
+  }
+  .projects-grid, .details-grid, .skills-grid, .contact-links-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
   }
 }
