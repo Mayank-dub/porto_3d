@@ -154,25 +154,36 @@ const waterFragmentShader = /* glsl */ `
     // Sun gleam along surface waves is blocked by canopy branches in the shade, sparkling in light
     reflectedSkyFilm += colSunGlow * (softSunGleam * tZone * (0.12 + 0.88 * komorebi));
 
-    // 6. Dual-Layer "Sky Film + Riverbed" Transparency:
-    // Crystal-clear shallow Ghibli water allows the rich brown riverbed to remain crisp, vibrant, and legible
-    float NdotV = max(dot(viewDir, normal), 0.0);
-    float fresnel = pow(1.0 - NdotV, 2.4);
+    // 6. Studio Ghibli Natural Pond Turbidity (Slightly Muddy Silt Water Body):
+    // Warm earthy amber-umber with gentle olive-silt undertones
+    vec3 colMuddySilt  = vec3(0.36, 0.29, 0.20); // #5c4a33 (warm suspended river silt)
+    vec3 colMuddyShade = vec3(0.24, 0.20, 0.15); // #3d3326 (deep shaded muddy water)
 
-    // Looking downward: clear shallow water with light sky reflection film;
-    // In cool shade bands, the water is calm and clear, letting you gaze down into the cool shaded riverbed below;
-    // In sunlit patches, warm golden skylight catches the surface film
-    float baseAlpha = mix(0.22, 0.29, komorebi) + cloudCoverage * 0.10;
-    float alpha = mix(baseAlpha, 0.84, clamp(fresnel * 1.25, 0.0, 1.0));
+    // Gentle organic silt turbidity drift across the pond
+    float siltDrift = sin(p.x * 0.18 + p.y * 0.15 + uTime * 0.10) * cos(p.x * 0.12 - p.y * 0.16 - uTime * 0.08) * 0.5 + 0.5;
+    vec3 waterBodyColor = mix(colMuddyShade, colMuddySilt, siltDrift * 0.6 + 0.4);
+
+    // 7. Dual-Layer "Sky Reflection + Muddy Water Volume" Transparency:
+    float NdotV = max(dot(viewDir, normal), 0.0);
+    float fresnel = pow(1.0 - NdotV, 2.2);
+
+    // Looking downward: warm slightly muddy water volume shows through;
+    // At grazing angles (high fresnel) or cloud areas: sky reflection film dominates
+    float skyReflectionWeight = clamp(fresnel * 1.35 + cloudCoverage * 0.50, 0.20, 1.0);
+    vec3 finalWaterColor = mix(waterBodyColor, reflectedSkyFilm, skyReflectionWeight);
+
+    // Balanced translucency: slightly muddy water veils the bed with soft organic turbidity
+    float baseAlpha = mix(0.38, 0.46, komorebi) + siltDrift * 0.06 + cloudCoverage * 0.10;
+    float alpha = mix(baseAlpha, 0.88, clamp(fresnel * 1.25, 0.0, 1.0));
 
     // Distance fade smoothly blending into horizon fog
     float dist = length(cameraPosition - vWorldPos);
     float fogFactor = smoothstep(22.0, 50.0, dist);
     vec3 fogColor = vec3(0.847, 0.706, 0.612); // #d8b49c
-    reflectedSkyFilm = mix(reflectedSkyFilm, fogColor, fogFactor * 0.65);
-    alpha = mix(alpha, 0.92, fogFactor);
+    finalWaterColor = mix(finalWaterColor, fogColor, fogFactor * 0.65);
+    alpha = mix(alpha, 0.94, fogFactor);
 
-    gl_FragColor = vec4(reflectedSkyFilm, alpha);
+    gl_FragColor = vec4(finalWaterColor, alpha);
   }
 `;
 

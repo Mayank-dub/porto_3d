@@ -506,10 +506,16 @@ const bedFragmentShader = /* glsl */ `
 
     float sunExposure = clamp((-p.x * 0.035 - p.y * 0.035) + 0.72, 0.50, 1.30);
     float sunCausticIntensity = (0.22 + 0.78 * komorebi) * sunExposure;
-    vec3 sunCausticGlow = refraction * (sunCausticIntensity * 0.20);
+    // Warm golden-amber caustics softly diffused through slightly muddy water
+    vec3 sunCausticGlow = refraction * (sunCausticIntensity * 0.17) * vec3(1.0, 0.92, 0.78);
 
     float luma = dot(refraction, vec3(0.299, 0.587, 0.114));
-    bedColor *= (1.0 + luma * 0.15 * komorebi);
+    bedColor *= (1.0 + luma * 0.14 * komorebi);
+
+    // 7. Slightly Muddy Water Column Attenuation:
+    // Light traveling through 0.9m of slightly turbid pond water softly glazes the riverbed
+    vec3 colWaterHaze = vec3(0.28, 0.23, 0.17); // warm amber-olive silt haze
+    bedColor = mix(bedColor, colWaterHaze, 0.16 + 0.08 * (1.0 - komorebi));
 
     float ambientSurge = (sin(p.x * 0.45 + p.y * 0.40 - uTime * 0.55) * 0.5 + 0.5) * 0.04;
     float diffFactor = diff * (0.82 + 0.34 * komorebi);
