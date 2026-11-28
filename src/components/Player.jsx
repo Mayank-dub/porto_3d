@@ -128,6 +128,60 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
     };
   }, [clearClickTarget, isGrounded]);
 
+  // Touch Pinch-to-Zoom (Mobile) & Wheel Zoom (Desktop)
+  const userZoom = useRef(1.0);
+  const touchStartDist = useRef(0);
+  const touchStartZoom = useRef(1.0);
+
+  useEffect(() => {
+    const handleWheel = (e) => {
+      userZoom.current = THREE.MathUtils.clamp(
+        userZoom.current + (e.deltaY > 0 ? 0.06 : -0.06),
+        0.72,
+        1.50
+      );
+    };
+
+    const handleTouchStart = (e) => {
+      if (e.touches.length === 2) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        touchStartDist.current = Math.hypot(dx, dy);
+        touchStartZoom.current = userZoom.current;
+      }
+    };
+
+    const handleTouchMove = (e) => {
+      if (e.touches.length === 2 && touchStartDist.current > 0) {
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const dist = Math.hypot(dx, dy);
+        const ratio = touchStartDist.current / Math.max(dist, 1);
+        userZoom.current = THREE.MathUtils.clamp(
+          touchStartZoom.current * ratio,
+          0.70,
+          1.50
+        );
+      }
+    };
+
+    const handleTouchEnd = () => {
+      touchStartDist.current = 0;
+    };
+
+    window.addEventListener('wheel', handleWheel, { passive: true });
+    window.addEventListener('touchstart', handleTouchStart, { passive: true });
+    window.addEventListener('touchmove', handleTouchMove, { passive: true });
+    window.addEventListener('touchend', handleTouchEnd, { passive: true });
+
+    return () => {
+      window.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('touchstart', handleTouchStart);
+      window.removeEventListener('touchmove', handleTouchMove);
+      window.removeEventListener('touchend', handleTouchEnd);
+    };
+  }, []);
+
   useFrame((state, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
 
@@ -262,14 +316,15 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
       }
     }
 
-    // 7. Isometric 45-Degree Golden-Hour Camera View with Responsive Aspect Ratio Compensation
+    // 7. Isometric 45-Degree Golden-Hour Camera View with Responsive Aspect Ratio & User Zoom
     const aspect = camera.aspect || 1.0;
-    // On portrait mobile devices (aspect < 1.15), pull camera back along the 45-degree ray
-    // so character and pond are scaled naturally rather than looking zoomed-in
-    const mobileZoomFactor = aspect < 1.15 ? Math.min(1.0 + (1.15 - aspect) * 1.35, 2.1) : 1.0;
+    // Mobile sweet spot: moderately expanded for portrait phones (~1.40x at aspect 0.5) instead of extreme 1.9x
+    const mobileZoomFactor = aspect < 1.15 ? Math.min(1.0 + (1.15 - aspect) * 0.62, 1.42) : 1.0;
+    const finalZoom = mobileZoomFactor * userZoom.current;
+
     const camTargetX = pos.current.x;
-    const camTargetY = pos.current.y + 10.5 * mobileZoomFactor;
-    const camTargetZ = pos.current.z + 10.0 * mobileZoomFactor;
+    const camTargetY = pos.current.y + 10.5 * finalZoom;
+    const camTargetZ = pos.current.z + 10.0 * finalZoom;
 
     camera.position.x = THREE.MathUtils.lerp(camera.position.x, camTargetX, 1 - Math.exp(-6 * delta));
     camera.position.y = THREE.MathUtils.lerp(camera.position.y, camTargetY, 1 - Math.exp(-6 * delta));
