@@ -13,6 +13,7 @@ const waterVertexShader = /* glsl */ `
 
 const waterFragmentShader = /* glsl */ `
   uniform float uTime;
+  uniform float uLodScale;
   uniform vec3 uSunDir;
   varying vec3 vWorldPos;
 
@@ -89,6 +90,19 @@ const waterFragmentShader = /* glsl */ `
 
   void main() {
     vec2 p = vWorldPos.xz;
+    float camDist = length(cameraPosition - vWorldPos);
+    // Match exact PondWorld scene horizon fog (#df9c70) so transitions are 100% invisible
+    vec3 fogColor = vec3(0.875, 0.612, 0.439);
+
+    // Wide, continuous distance LOD fade (laptop is 20% gentler than mobile: ×1.2, zero seam!)
+    float midStart = mix(24.0, 28.8, uLodScale);
+    float farCut   = mix(52.0, 62.4, uLodScale);
+    if (camDist >= farCut) {
+      gl_FragColor = vec4(fogColor, 1.0);
+      return;
+    }
+    float fogFactor = smoothstep(midStart, farCut, camDist);
+    float detailLOD = 1.0 - fogFactor;
 
     // 1. Subtle, low-frequency water ripples (gentle swell wavelengths ~7-14m)
     // Low frequencies gently warp the reflected cloud shapes like wet gouache paint
@@ -152,7 +166,7 @@ const waterFragmentShader = /* glsl */ `
     reflectedSkyFilm = mix(shadeFilm, sunlitFilm, komorebi);
 
     // Sun gleam along surface waves is blocked by canopy branches in the shade, sparkling in light
-    reflectedSkyFilm += colSunGlow * (softSunGleam * tZone * (0.12 + 0.88 * komorebi));
+    reflectedSkyFilm += colSunGlow * (softSunGleam * tZone * (0.12 + 0.88 * komorebi)) * detailLOD;
 
     // 6. Studio Ghibli Natural Pond Turbidity (Slightly Muddy Silt Water Body):
     // Warm earthy amber-umber with gentle olive-silt undertones
@@ -160,7 +174,7 @@ const waterFragmentShader = /* glsl */ `
     vec3 colMuddyShade = vec3(0.24, 0.20, 0.15); // #3d3326 (deep shaded muddy water)
 
     // Gentle organic silt turbidity drift across the pond
-    float siltDrift = sin(p.x * 0.18 + p.y * 0.15 + uTime * 0.10) * cos(p.x * 0.12 - p.y * 0.16 - uTime * 0.08) * 0.5 + 0.5;
+    float siltDrift = (sin(p.x * 0.18 + p.y * 0.15 + uTime * 0.10) * cos(p.x * 0.12 - p.y * 0.16 - uTime * 0.08) * 0.5 + 0.5) * detailLOD;
     vec3 waterBodyColor = mix(colMuddyShade, colMuddySilt, siltDrift * 0.6 + 0.4);
 
     // 7. Dual-Layer "Sky Reflection + Muddy Water Volume" Transparency:
@@ -176,12 +190,9 @@ const waterFragmentShader = /* glsl */ `
     float baseAlpha = mix(0.38, 0.46, komorebi) + siltDrift * 0.06 + cloudCoverage * 0.10;
     float alpha = mix(baseAlpha, 0.88, clamp(fresnel * 1.25, 0.0, 1.0));
 
-    // Distance fade smoothly blending into horizon fog
-    float dist = length(cameraPosition - vWorldPos);
-    float fogFactor = smoothstep(22.0, 50.0, dist);
-    vec3 fogColor = vec3(0.847, 0.706, 0.612); // #d8b49c
-    finalWaterColor = mix(finalWaterColor, fogColor, fogFactor * 0.65);
-    alpha = mix(alpha, 0.94, fogFactor);
+    // Subtle continuous horizon fade blending smoothly to 100% fogColor at farCut (zero hard ring)
+    finalWaterColor = mix(finalWaterColor, fogColor, fogFactor);
+    alpha = mix(alpha, 1.0, fogFactor);
 
     gl_FragColor = vec4(finalWaterColor, alpha);
   }
@@ -190,13 +201,22 @@ const waterFragmentShader = /* glsl */ `
 export function SunsetWater({ onWaterClick }) {
   const waterMatRef = useRef();
 
+  const isMobile = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean(
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      (navigator?.maxTouchPoints || 0) > 1
+    );
+  }, []);
+
   const waterUniforms = useMemo(
     () => ({
       uTime: { value: 0 },
+      uLodScale: { value: isMobile ? 0.0 : 1.0 },
       // Low-angle directional sun toward the upper-left
       uSunDir: { value: new THREE.Vector3(-0.65, 0.28, -0.70).normalize() },
     }),
-    []
+    [isMobile]
   );
 
   useFrame((_, rawDelta) => {

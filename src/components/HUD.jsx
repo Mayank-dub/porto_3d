@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { SECTIONS, usePortfolioStore } from '../store/usePortfolioStore';
+import { PORTAL_POSITION } from './portal/portalConfig';
 
 export default function HUD() {
   const activeZone = usePortfolioStore((state) => state.activeZone);
@@ -43,6 +44,14 @@ export default function HUD() {
     }
   };
 
+  const handlePortalClick = () => {
+    closeModal();
+    setTeleportTarget({
+      x: PORTAL_POSITION[0],
+      z: PORTAL_POSITION[2]
+    });
+  };
+
   return (
     <div className="hud-overlay">
       {/* Toast Notification on Mode Toggle */}
@@ -78,6 +87,17 @@ export default function HUD() {
               </button>
             );
           })}
+          <button
+            onClick={handlePortalClick}
+            className="nav-btn"
+            style={{
+              '--accent-color': '#f59e0b'
+            }}
+            title="Walk directly to the Wake teleport portal"
+          >
+            <span className="nav-btn-dot" style={{ backgroundColor: '#f59e0b' }}></span>
+            Wake Portal
+          </button>
         </nav>
 
         {/* PlayLuma Flower Word Selector */}

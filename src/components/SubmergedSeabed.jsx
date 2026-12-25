@@ -28,9 +28,8 @@ const bedVertexShader = /* glsl */ `
 
 const bedFragmentShader = /* glsl */ `
   uniform float uTime;
-  uniform vec2 uRockClusters[7];
-  uniform vec2 uShrines[8];
-  uniform vec2 uKelps[34];
+  uniform float uLodScale;
+  uniform sampler2D uDensityMap;
   varying vec3 vWorldPos;
   varying vec3 vNormal;
 
@@ -217,63 +216,10 @@ const bedFragmentShader = /* glsl */ `
   // - Organic meandering drift veins connecting features
   // - Natural distance attenuation into the far deep expanse
   // -------------------------------------------------------------
+  // Pre-baked static pebble density lookup (replaces 49 per-pixel distance checks with 1 texture fetch)
   float getPebbleDensity(vec2 p) {
-    // 1. Proximity to rock clusters (7 clusters)
-    float minRockDist2 = 999.0;
-    for (int i = 0; i < 7; i++) {
-      vec2 d = p - uRockClusters[i];
-      minRockDist2 = min(minRockDist2, dot(d, d));
-    }
-    float dRock = sqrt(minRockDist2);
-
-    // 2. Proximity to shrines (8 shrines & landmark points)
-    float minShrineDist2 = 999.0;
-    for (int i = 0; i < 8; i++) {
-      vec2 d = p - uShrines[i];
-      minShrineDist2 = min(minShrineDist2, dot(d, d));
-    }
-    float dShrine = sqrt(minShrineDist2);
-
-    // 3. Proximity to kelps (34 kelp clumps)
-    float minKelpDist2 = 999.0;
-    for (int i = 0; i < 34; i++) {
-      vec2 d = p - uKelps[i];
-      minKelpDist2 = min(minKelpDist2, dot(d, d));
-    }
-    float dKelp = sqrt(minKelpDist2);
-
-    // High density apron around rock clusters (dense between 0m and 1.8m, fading by 4.5m)
-    float rockWeight = 1.0 - smoothstep(1.3, 4.5, dRock);
-
-    // High density apron around shrines (sacred river pebble perimeter)
-    float shrineWeight = 1.0 - smoothstep(1.5, 4.4, dShrine);
-
-    // Clustered holdfast pebbles around kelps (0m to 1.9m)
-    float kelpWeight = 1.0 - smoothstep(0.45, 1.95, dKelp);
-
-    // Meandering sediment drift channels across the pond bed
-    float driftNoise = sin(p.x * 0.38 + sin(p.y * 0.32) * 1.5) * cos(p.y * 0.34 + cos(p.x * 0.28) * 1.3) * 0.5 + 0.5;
-
-    // Distance attenuation: as we go far from the center into deep expanse, fade density
-    float distFromCenter = length(p);
-    float expanseFactor = 1.0 - smoothstep(13.0, 32.0, distFromCenter);
-
-    // Primary cluster density from major features
-    float structureDensity = max(rockWeight * 0.96, max(shrineWeight * 0.92, kelpWeight * 0.88));
-
-    // Natural connecting gravel drift between features
-    float driftGravel = driftNoise * 0.36 * expanseFactor;
-
-    // Minimal sporadic lone pebbles in open water
-    float sporadicBase = 0.12 * expanseFactor;
-
-    float totalDensity = max(structureDensity, max(driftGravel, sporadicBase));
-
-    // Low-frequency organic shape modulation to avoid artificial circles
-    float organicMask = 0.80 + 0.28 * sin(p.x * 0.72 + p.y * 0.65 + sin(p.x * 1.4) * 0.7);
-    totalDensity *= organicMask;
-
-    return clamp(totalDensity, 0.0, 1.0);
+    vec2 uv = (p + 40.0) / 80.0;
+    return texture2D(uDensityMap, clamp(uv, 0.0, 1.0)).r;
   }
 
   // -------------------------------------------------------------
@@ -391,9 +337,17 @@ const bedFragmentShader = /* glsl */ `
 
   void main() {
     vec2 p = vWorldPos.xz; // p.x = World X, p.y = World Z
+    float camDist = length(cameraPosition - vWorldPos);
+
+    // Early-exit on far riverbed pixels concealed beneath nearly-opaque sunset water
+    if (camDist >= 42.0) {
+      gl_FragColor = vec4(0.22, 0.19, 0.16, 1.0);
+      return;
+    }
+
     vec3 sunDir = normalize(vec3(-0.65, 0.72, -0.70));
 
-    // 0. Geological Sedimentation & Pebble Spatial Distribution Density Field:
+    // 0. Geological Sedimentation & Pebble Spatial Distribution Density Field (1 texture fetch):
     float pebbleDensity = getPebbleDensity(p);
 
     // 1. Multi-Toned Granular Riverbed Sand Matrix:
@@ -430,12 +384,15 @@ const bedFragmentShader = /* glsl */ `
     baseSand += vec3(0.18, 0.15, 0.10) * (quartzSpeck * 0.40);
     baseSand -= vec3(0.08, 0.07, 0.06) * (basaltSpeck * 0.35);
 
-    // 3. Embedded River Pebbles & Stones (Clustered around Rocks, Shrines & Kelps, thinning in expanse):
-    vec4 pebble = getRiverPebbles(p, pebbleDensity);
-    float pebbleMask = pebble.x;
+    // 3. Embedded River Pebbles & Stones (smoothly faded before culling; laptop ×1.4 gentler than mobile):
+    float pebbleEnd = 28.0 * uLodScale;
+    float pebbleStart = 21.0 * uLodScale;
+    vec4 pebble = camDist < pebbleEnd ? getRiverPebbles(p, pebbleDensity) : vec4(0.0);
+    float pebbleFade = 1.0 - smoothstep(pebbleStart, pebbleEnd, camDist);
+    float pebbleMask = pebble.x * pebbleFade;
     float pebbleDome = pebble.y;
     float pebbleSeed = pebble.z;
-    float pebbleCrevice = pebble.w;
+    float pebbleCrevice = pebble.w * pebbleFade;
 
     // Rich multi-mineral pebble color palette:
     vec3 colSlateGrey    = vec3(0.34, 0.37, 0.40); // blue-grey river slate
@@ -474,9 +431,12 @@ const bedFragmentShader = /* glsl */ `
     float pebbleDiff = max(dot(pebbleNormal, sunDir), 0.0) * 0.38 + 0.65;
     pebbleColor *= pebbleDiff;
 
-    // 4. Fine Scattered Pea-Gravel Layer:
-    vec3 peaGravel = getPeaGravel(p, pebbleDensity);
-    float gravelMask = peaGravel.x * (1.0 - pebbleMask); // only on sand, not on larger pebbles
+    // 4. Fine Scattered Pea-Gravel Layer (smoothly faded before culling; laptop ×1.4 gentler):
+    float gravelEnd = 20.0 * uLodScale;
+    float gravelStart = 14.0 * uLodScale;
+    vec3 peaGravel = camDist < gravelEnd ? getPeaGravel(p, pebbleDensity) : vec3(0.0);
+    float gravelFade = 1.0 - smoothstep(gravelStart, gravelEnd, camDist);
+    float gravelMask = peaGravel.x * (1.0 - pebbleMask) * gravelFade; // only on sand, not on larger pebbles
     vec3 gravelColor = mix(colSlateGrey, colWarmQuartz, peaGravel.z) * 0.85;
 
     // Blend pebbles, pea-gravel, and crevice contact shadows onto the sand bed:
@@ -501,8 +461,11 @@ const bedFragmentShader = /* glsl */ `
     vec3 colShadedBed = mix(bedSurface * 0.78, colCoolShade, 0.18);
     vec3 bedColor = mix(colShadedBed, colSunlitBed, komorebi);
 
-    // 6. Studio Ghibli Sunlight Refraction with Capillary Shimmer & Optical Jiggle:
-    vec3 refraction = getGhibliSunlightRefraction(p, uTime * 0.75);
+    // 6. Studio Ghibli Sunlight Refraction with Capillary Shimmer (smoothly faded; laptop ×1.4 gentler):
+    float causticEnd = 32.0 * uLodScale;
+    float causticStart = 23.0 * uLodScale;
+    vec3 refraction = camDist < causticEnd ? getGhibliSunlightRefraction(p, uTime * 0.75) : vec3(0.0);
+    refraction *= (1.0 - smoothstep(causticStart, causticEnd, camDist));
 
     float sunExposure = clamp((-p.x * 0.035 - p.y * 0.035) + 0.72, 0.50, 1.30);
     float sunCausticIntensity = (0.22 + 0.78 * komorebi) * sunExposure;
@@ -900,14 +863,96 @@ export function SubmergedSeabed({ playerRef }) {
     []
   );
 
+  // Pre-bake static pebble density field once into a 128x128 DataTexture (eliminates 49 GLSL loop checks/pixel!)
+  const densityMap = useMemo(() => {
+    const size = 128;
+    const data = new Uint8Array(size * size * 4);
+    const smoothstep = (e0, e1, x) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    for (let iy = 0; iy < size; iy++) {
+      const pz = (iy / (size - 1)) * 80 - 40;
+      for (let ix = 0; ix < size; ix++) {
+        const px = (ix / (size - 1)) * 80 - 40;
+
+        let minRockDist2 = 999;
+        for (let i = 0; i < rockPositions.length; i++) {
+          const dx = px - rockPositions[i].x;
+          const dz = pz - rockPositions[i].y;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < minRockDist2) minRockDist2 = d2;
+        }
+
+        let minShrineDist2 = 999;
+        for (let i = 0; i < shrinePositions.length; i++) {
+          const dx = px - shrinePositions[i].x;
+          const dz = pz - shrinePositions[i].y;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < minShrineDist2) minShrineDist2 = d2;
+        }
+
+        let minKelpDist2 = 999;
+        for (let i = 0; i < kelpPositions.length; i++) {
+          const dx = px - kelpPositions[i].x;
+          const dz = pz - kelpPositions[i].y;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < minKelpDist2) minKelpDist2 = d2;
+        }
+
+        const rockWeight = 1 - smoothstep(1.3, 4.5, Math.sqrt(minRockDist2));
+        const shrineWeight = 1 - smoothstep(1.5, 4.4, Math.sqrt(minShrineDist2));
+        const kelpWeight = 1 - smoothstep(0.45, 1.95, Math.sqrt(minKelpDist2));
+
+        const driftNoise =
+          Math.sin(px * 0.38 + Math.sin(pz * 0.32) * 1.5) *
+          Math.cos(pz * 0.34 + Math.cos(px * 0.28) * 1.3) * 0.5 + 0.5;
+        const expanseFactor = 1 - smoothstep(13, 32, Math.hypot(px, pz));
+
+        const structureDensity = Math.max(rockWeight * 0.96, shrineWeight * 0.92, kelpWeight * 0.88);
+        const total = Math.max(structureDensity, driftNoise * 0.36 * expanseFactor, 0.12 * expanseFactor);
+        const organicMask = 0.80 + 0.28 * Math.sin(px * 0.72 + pz * 0.65 + Math.sin(px * 1.4) * 0.7);
+        const val = Math.round(Math.max(0, Math.min(1, total * organicMask)) * 255);
+
+        const idx = (iy * size + ix) * 4;
+        data[idx] = val;
+        data[idx + 1] = val;
+        data[idx + 2] = val;
+        data[idx + 3] = 255;
+      }
+    }
+
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    return tex;
+  }, [rockPositions, shrinePositions, kelpPositions]);
+
+  useEffect(() => {
+    return () => {
+      densityMap.dispose();
+    };
+  }, [densityMap]);
+
+  const isMobile = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean(
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      (navigator?.maxTouchPoints || 0) > 1
+    );
+  }, []);
+
   const bedUniforms = useMemo(
     () => ({
       uTime: { value: 0 },
-      uRockClusters: { value: rockPositions },
-      uShrines: { value: shrinePositions },
-      uKelps: { value: kelpPositions },
+      uLodScale: { value: isMobile ? 1.0 : 1.2 },
+      uDensityMap: { value: densityMap },
     }),
-    [rockPositions, shrinePositions, kelpPositions]
+    [densityMap, isMobile]
   );
 
   // 2. Clustered Rocks (Distinct stone clusters with central boulder & companion pebbles)
@@ -1665,17 +1710,8 @@ export function SubmergedSeabed({ playerRef }) {
         );
       })}
 
-      {/* 6. Static Seabed Contact Shadows under Stepping Stone Pillars & Shrine Bases */}
+      {/* 6. Static Seabed Contact Shadows under Shrine Bases */}
       {[
-        [-4.5, -4],
-        [4.5, -4],
-        [-4.5, 4],
-        [4.5, 4],
-        [0, 0],
-        [-2.2, -2.0],
-        [2.2, -2.0],
-        [-2.2, 2.0],
-        [2.2, 2.0],
         // 4 Primary Landmark Shrines:
         [-9, -8],
         [9, -8],
@@ -1688,8 +1724,7 @@ export function SubmergedSeabed({ playerRef }) {
         [0, 10],
       ].map(([sx, sz], idx) => {
         const bedY = getBedElevation(sx, sz);
-        const isShrine = idx >= 9;
-        const radius = isShrine ? 2.2 : 1.4;
+        const radius = 2.2;
         return (
           <mesh
             key={`seabed-shadow-${idx}`}
@@ -1700,7 +1735,7 @@ export function SubmergedSeabed({ playerRef }) {
             <meshBasicMaterial
               map={shadowTexture}
               transparent
-              opacity={isShrine ? 0.30 : 0.20}
+              opacity={0.30}
               depthWrite={false}
               side={THREE.DoubleSide}
             />

@@ -9,6 +9,8 @@ import { GlowingFishSchools } from './GlowingFishSchools';
 import { FlowerWord } from './FlowerWord';
 import { SunsetWater } from './SunsetWater';
 import WaterRipples from './WaterRipples';
+import PortfolioHorizonLOD from './PortfolioHorizonLOD';
+import RomonGate from './RomonGate';
 
 // Stylized Japanese Stone Lantern / Shrine Landmark Beacon
 function LandmarkShrine({ section, isActive }) {
@@ -229,8 +231,12 @@ export default function PondWorld({ playerPosRef, isMovingRef, isGroundedRef }) 
       {/* Atmospheric Submerged Seabed at y = -0.90: Undulated Terrain, Caustics, River Stones, Fern Rosettes & Shadows */}
       <SubmergedSeabed playerRef={playerPosRef} />
 
-      {/* 2-3 Independent Clouds of Luminous Ghibli Neonic Fish Swimming at y ≈ -0.45 */}
-      <GlowingFishSchools />
+      {/* 3 Ambient Koi Schools + 1 Interactive Scattering Koi Shoal at y ≈ -0.45 */}
+      <GlowingFishSchools
+        playerRef={playerPosRef}
+        isMovingRef={isMovingRef}
+        isGroundedRef={isGroundedRef}
+      />
 
       {/* Custom GLSL Sunset Water Surface with Fresnel Reflections at y = 0 */}
       <SunsetWater onWaterClick={handleWaterClick} />
@@ -244,34 +250,17 @@ export default function PondWorld({ playerPosRef, isMovingRef, isGroundedRef }) 
       {/* Floating Twilight Fireflies hovering over water */}
       <FloatingFireflies count={20} />
 
-      {/* Natural Stepping River Stone Pillars Rooted on Bed (y = -0.90) & Emerging Just Above Water (y = 0.02) */}
-      {[
-        [-4.5, -4],
-        [4.5, -4],
-        [-4.5, 4],
-        [4.5, 4],
-        [0, 0],
-        [-2.2, -2.0],
-        [2.2, -2.0],
-        [-2.2, 2.0],
-        [2.2, 2.0],
-      ].map(([sx, sz], idx) => (
-        <group key={`step-${idx}`} position={[sx, -0.44, sz]}>
-          <mesh rotation={[0, idx * 0.9, 0]}>
-            <cylinderGeometry args={[0.66, 0.78, 0.92, 18]} />
-            <meshStandardMaterial color="#443a32" roughness={0.88} />
-          </mesh>
-        </group>
-      ))}
-
-      {/* 4 Glowing Japanese Stone Shrine Landmarks */}
+      {/* 4 Two-Story Japanese Rōmon Roofed Gates with Hanging Lanterns */}
       {Object.values(SECTIONS).map((section) => (
-        <LandmarkShrine
+        <RomonGate
           key={section.id}
           section={section}
           isActive={activeZone === section.id}
         />
       ))}
+
+      {/* Distant Sunset Horizon Scenery with THREE.LOD & Instanced Reeds/Pebbles */}
+      <PortfolioHorizonLOD />
 
       {/* Continuous Dynamic Water Ripples from Walking Character */}
       <WaterRipples

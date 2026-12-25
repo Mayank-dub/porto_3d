@@ -60,11 +60,16 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
   const camLookAt = useRef(new THREE.Vector3(0, 0.42, 0));
   const hopDist = useRef(0);
   const idleTime = useRef(0);
+  const waveBlendRef = useRef(0);
+  const smileBlendRef = useRef(0);
+  const wingPhaseRef = useRef(0);
   const blinkState = useRef({
     timer: 2.2,       // Countdown until next blink
     phase: 'open',    // 'open' | 'closing' | 'closed' | 'opening'
     elapsed: 0,       // Progress inside current blink phase
     lastDrawn: 0,     // Quantized blink amount currently painted on canvas
+    lastSmile: 0,     // Quantized smile amount currently painted on canvas
+    lastHappyEye: 0,  // Quantized happy closed-eye amount currently painted on canvas
     doubleQueued: false
   });
 
@@ -228,32 +233,68 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
     canvas.height = size;
     const ctx = canvas.getContext('2d');
 
-    const drawFace = (blink = 0) => {
+    const drawFace = (blink = 0, smile = 0, happyEye = 0) => {
       ctx.clearRect(0, 0, size, size);
 
-      // 1. Soft innocent rosy oval cheek blush (clean pastel glow, no harsh lines)
+      // 1. Soft innocent rosy oval cheek blush (warms & lifts softly with smile)
+      const blushBoost = smile * 0.22;
+      const blushLift = smile * 10;
       const drawBlush = (cx, cy) => {
         const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, 52);
-        grad.addColorStop(0, 'rgba(251, 133, 148, 0.56)');
-        grad.addColorStop(0.55, 'rgba(253, 164, 175, 0.26)');
+        grad.addColorStop(0, `rgba(251, 133, 148, ${(0.56 + blushBoost).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(253, 164, 175, ${(0.26 + blushBoost * 0.6).toFixed(3)})`);
         grad.addColorStop(1, 'rgba(253, 164, 175, 0)');
         ctx.fillStyle = grad;
         ctx.save();
         ctx.translate(cx, cy);
-        ctx.scale(1.25, 0.72);
+        ctx.scale(1.25 + smile * 0.10, 0.72 + smile * 0.08);
         ctx.beginPath();
         ctx.arc(0, 0, 52, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       };
-      drawBlush(108, 336);
-      drawBlush(404, 336);
+      drawBlush(108, 336 - blushLift);
+      drawBlush(404, 336 - blushLift);
 
-      // 2. Signature Kotaro Kashima Huge Glossy Round Dark Eyes (with smooth blink lid)
+      // 2. Signature Kotaro Kashima Huge Glossy Round Dark Eyes (with blink & happy smiling closed arc)
       const drawEye = (cx, cy) => {
         const closedCurveY = cy + 16;
 
-        if (blink >= 0.88) {
+        // Joyful closed crescent smiling eyes (◠ ◠) while waving!
+        if (happyEye >= 0.42) {
+          const arcBlend = Math.min(1, (happyEye - 0.42) / 0.58);
+          const peakLift = 12 + arcBlend * 30; // Smoothly lifts from closed line into joyful upturned arch
+          const eyeBaseY = closedCurveY - arcBlend * 2;
+          ctx.strokeStyle = '#1f1410';
+          ctx.lineWidth = 12.5;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(cx - 56, eyeBaseY + 6);
+          ctx.quadraticCurveTo(cx, eyeBaseY - peakLift, cx + 56, eyeBaseY + 6);
+          ctx.stroke();
+
+          // Soft warm happy upper crease echo
+          ctx.strokeStyle = `rgba(130, 82, 60, ${(0.22 * arcBlend).toFixed(3)})`;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(cx - 34, eyeBaseY - peakLift * 0.52 - 14);
+          ctx.quadraticCurveTo(cx, eyeBaseY - peakLift - 16, cx + 34, eyeBaseY - peakLift * 0.52 - 14);
+          ctx.stroke();
+
+          // Subtle cute happy lower-cheek crinkle
+          ctx.strokeStyle = `rgba(220, 118, 128, ${(0.34 * arcBlend).toFixed(3)})`;
+          ctx.lineWidth = 4.0;
+          ctx.beginPath();
+          ctx.moveTo(cx - 26, eyeBaseY + 24);
+          ctx.quadraticCurveTo(cx, eyeBaseY + 14, cx + 26, eyeBaseY + 24);
+          ctx.stroke();
+          return;
+        }
+
+        // Smoothly close lids as happyEye rises toward 0.42 (no abrupt snap!)
+        const effBlink = Math.max(blink, Math.min(1, happyEye / 0.42));
+
+        if (effBlink >= 0.88) {
           // Softly closed serene resting eyelash curve
           ctx.strokeStyle = '#1f1410';
           ctx.lineWidth = 11.5;
@@ -274,18 +315,18 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
         }
 
         // Open/partial-blink vertical lid aperture (upper lid drops faster than lower rises)
-        const lidTop = (cy - 67) + blink * 83;
-        const lidBot = (cy + 67) - blink * 41;
+        const lidTop = (cy - 67) + effBlink * 83;
+        const lidBot = (cy + 67) - effBlink * 41;
         const midY = (lidTop + lidBot) * 0.5;
         const openHalfH = Math.max(2, (lidBot - lidTop) * 0.5);
 
         // Soft faint upper eyelid crease following lid drop
-        if (blink < 0.6) {
+        if (effBlink < 0.6) {
           ctx.strokeStyle = 'rgba(130, 82, 60, 0.35)';
           ctx.lineWidth = 3.8;
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.arc(cx, cy - 7 + blink * 34, 67, Math.PI * 1.24, Math.PI * 1.76);
+          ctx.arc(cx, cy - 7 + effBlink * 34, 67, Math.PI * 1.24, Math.PI * 1.76);
           ctx.stroke();
         }
 
@@ -348,11 +389,11 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(cx - 58, midY + 4 - openHalfH * 0.25);
-        ctx.quadraticCurveTo(cx, lidTop - (1 - blink) * 16 + blink * 10, cx + 58, midY + 4 - openHalfH * 0.25);
+        ctx.quadraticCurveTo(cx, lidTop - (1 - effBlink) * 16 + effBlink * 10, cx + 58, midY + 4 - openHalfH * 0.25);
         ctx.stroke();
 
         // Very soft faint lower rim curve
-        if (blink < 0.7) {
+        if (effBlink < 0.7) {
           ctx.strokeStyle = 'rgba(48, 30, 22, 0.35)';
           ctx.lineWidth = 3.8;
           ctx.beginPath();
@@ -363,8 +404,8 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
       drawEye(155, 256);
       drawEye(357, 256);
 
-      // 3. Signature Short, Soft, Slightly High Kotaro Eyebrows (dip slightly on blink)
-      const browDip = blink * 9;
+      // 3. Signature Short, Soft, Slightly High Kotaro Eyebrows (dip on blink, lift slightly on smile)
+      const browDip = blink * 9 - smile * 6;
       const drawBrow = (cx, cy, isLeft) => {
         const s = isLeft ? 1 : -1;
         ctx.strokeStyle = '#362219';
@@ -381,27 +422,46 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
       // 4. Tiny delicate toddler button-dot nose
       ctx.fillStyle = 'rgba(205, 130, 108, 0.45)';
       ctx.beginPath();
-      ctx.ellipse(256, 330, 4.8, 3.0, 0, 0, Math.PI * 2);
+      ctx.ellipse(256, 330 - smile * 2, 4.8, 3.0, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // 5. Iconic tiny calm & earnest Kotaro mouth (small gentle curve)
+      // 5. Mouth morphs smoothly from earnest Kotaro resting line into a warm joyful childlike smile
+      const mxL = 238 - smile * 18;
+      const mxR = 274 + smile * 18;
+      const myTop = 370 - smile * 4;
+      const myCurve = 381 + smile * 26;
+
+      if (smile > 0.22) {
+        const openAlpha = Math.min(1, (smile - 0.22) / 0.78);
+        const mouthGrad = ctx.createLinearGradient(256, myTop, 256, myCurve - 2);
+        mouthGrad.addColorStop(0, `rgba(210, 92, 106, ${(0.88 * openAlpha).toFixed(3)})`);
+        mouthGrad.addColorStop(1, `rgba(244, 138, 148, ${(0.92 * openAlpha).toFixed(3)})`);
+        ctx.fillStyle = mouthGrad;
+        ctx.beginPath();
+        ctx.moveTo(mxL + 2, myTop + 1);
+        ctx.quadraticCurveTo(256, myCurve + 4 * openAlpha, mxR - 2, myTop + 1);
+        ctx.quadraticCurveTo(256, myTop + 3 + smile * 3, mxL + 2, myTop + 1);
+        ctx.closePath();
+        ctx.fill();
+      }
+
       ctx.strokeStyle = '#8b4248';
-      ctx.lineWidth = 6;
+      ctx.lineWidth = 6 + smile * 0.8;
       ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(238, 370);
-      ctx.quadraticCurveTo(256, 381, 274, 370);
+      ctx.moveTo(mxL, myTop);
+      ctx.quadraticCurveTo(256, myCurve, mxR, myTop);
       ctx.stroke();
     };
 
-    drawFace(0);
+    drawFace(0, 0, 0);
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     tex.needsUpdate = true;
 
-    const redraw = (blinkAmount) => {
-      drawFace(blinkAmount);
+    const redraw = (blinkAmount, smileAmount = 0, happyEyeAmount = 0) => {
+      drawFace(blinkAmount, smileAmount, happyEyeAmount);
       tex.needsUpdate = true;
     };
     return { faceTexture: tex, redrawFace: redraw };
@@ -599,10 +659,46 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
       bs.doubleQueued = false;
     }
 
+    // 0b. Subtle idle smile & childlike wave envelope (triggers gently after 7s motionless)
+    let waveTarget = 0;
+    let smileTarget = 0;
+    if (isGrounded.current && !isMoving.current && idleTime.current >= 7.0) {
+      const cycleT = (idleTime.current - 7.0) % 7.6;
+      if (cycleT < 0.85) {
+        const p = cycleT / 0.85;
+        const ease = p * p * (3 - 2 * p);
+        waveTarget = ease;
+        smileTarget = ease;
+      } else if (cycleT < 3.45) {
+        waveTarget = 1.0;
+        smileTarget = 1.0;
+      } else if (cycleT < 4.45) {
+        const p = (cycleT - 3.45) / 1.0;
+        const ease = 1 - p * p * (3 - 2 * p);
+        waveTarget = ease;
+        smileTarget = 0.28 + ease * 0.72; // Lingers as a soft warm smile between waves
+      } else {
+        waveTarget = 0.0;
+        smileTarget = 0.28;
+      }
+    }
+    const wRate = waveTarget > waveBlendRef.current ? 3.6 : 4.2;
+    const sRate = smileTarget > smileBlendRef.current ? 3.2 : 3.8;
+    waveBlendRef.current = THREE.MathUtils.lerp(waveBlendRef.current, waveTarget, 1 - Math.exp(-wRate * delta));
+    smileBlendRef.current = THREE.MathUtils.lerp(smileBlendRef.current, smileTarget, 1 - Math.exp(-sRate * delta));
+
     const quantizedBlink = Math.round(blinkAmt * 25) / 25;
-    if (quantizedBlink !== bs.lastDrawn) {
+    const quantizedSmile = Math.round(smileBlendRef.current * 20) / 20;
+    const quantizedHappyEye = Math.round(waveBlendRef.current * 25) / 25;
+    if (
+      quantizedBlink !== bs.lastDrawn ||
+      quantizedSmile !== bs.lastSmile ||
+      quantizedHappyEye !== bs.lastHappyEye
+    ) {
       bs.lastDrawn = quantizedBlink;
-      redrawFace(quantizedBlink);
+      bs.lastSmile = quantizedSmile;
+      bs.lastHappyEye = quantizedHappyEye;
+      redrawFace(quantizedBlink, quantizedSmile, quantizedHappyEye);
     }
 
     // 1. Gather directional input
@@ -944,18 +1040,20 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
         }
 
         // Clamp natural toddler neck angles & tilt face gently upward to meet camera gaze
+        const w = waveBlendRef.current;
+        const wavePhase = (t - 7.0) * 6.4;
         const camYawTarget = THREE.MathUtils.clamp(relYaw, -1.05, 1.05);
         const camPitchTarget = THREE.MathUtils.clamp(-Math.atan2(toCamY, horizDist) * 0.72, -0.46, 0.18);
-        const gentleTiltZ = (0.07 + Math.sin(t * 0.9) * 0.05) * lookBlend;
+        const gentleTiltZ = (0.07 + Math.sin(t * 0.9) * 0.05) * lookBlend - 0.14 * w + Math.sin(wavePhase * 0.5) * 0.03 * w;
 
         const targetHeadY = camYawTarget * lookBlend;
-        const targetHeadX = THREE.MathUtils.lerp(0.03 + Math.sin(t * 1.8) * 0.02, camPitchTarget + Math.sin(t * 1.5) * 0.015, lookBlend);
+        const targetHeadX = THREE.MathUtils.lerp(0.03 + Math.sin(t * 1.8) * 0.02, camPitchTarget + Math.sin(t * 1.5) * 0.015, lookBlend) - 0.04 * w;
 
         if (bodyGroupRef.current) {
-          bodyGroupRef.current.position.x = THREE.MathUtils.lerp(bodyGroupRef.current.position.x, 0, 1 - Math.exp(-8 * delta));
-          bodyGroupRef.current.rotation.z = Math.sin(t * 1.2) * 0.032; // Gentle weight shift
-          bodyGroupRef.current.rotation.x = THREE.MathUtils.lerp(bodyGroupRef.current.rotation.x, 0, 1 - Math.exp(-8 * delta));
-          bodyGroupRef.current.position.y = breathe * 0.008; // Belly breathing rise
+          bodyGroupRef.current.position.x = THREE.MathUtils.lerp(bodyGroupRef.current.position.x, Math.sin(wavePhase) * 0.010 * w, 1 - Math.exp(-8 * delta));
+          bodyGroupRef.current.rotation.z = Math.sin(t * 1.2) * 0.032 + Math.sin(wavePhase) * 0.028 * w; // Gentle weight shift + joyful wave sway
+          bodyGroupRef.current.rotation.x = THREE.MathUtils.lerp(bodyGroupRef.current.rotation.x, -0.02 * w, 1 - Math.exp(-8 * delta));
+          bodyGroupRef.current.position.y = breathe * 0.008 + Math.abs(Math.sin(wavePhase)) * 0.012 * w; // Breathing + happy little bounce
         }
 
         if (headGroupRef.current) {
@@ -967,32 +1065,49 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
           headGroupRef.current.position.y = HEAD_Y;
         }
 
-        // Relaxed arms with gentle breathing motion (elbows bend softly forward)
+        // Relaxed arms blended subtly into an overlapping childlike right-hand wave (shoulder -> elbow -> wrist)
+        const sArm = 1 - Math.exp(-5.8 * delta);
+        const sElbow = 1 - Math.exp(-5.2 * delta);
+        const sWrist = 1 - Math.exp(-4.8 * delta);
+
+        const leftShoulderZ = -0.22 + breathe * 0.025 - 0.09 * w;
+        const leftShoulderX = -0.04 - 0.06 * w;
+
+        const rightShoulderX = THREE.MathUtils.lerp(-0.04, -0.32, w);
+        const rightShoulderZ = THREE.MathUtils.lerp(0.22 - breathe * 0.025, 2.38 + Math.sin(wavePhase) * 0.16, w);
+        const rightShoulderY = THREE.MathUtils.lerp(-0.06, -0.18, w);
+
+        const rightElbowX = THREE.MathUtils.lerp(-0.26, -0.44, w);
+        const rightElbowZ = (0.16 + Math.sin(wavePhase - 0.50) * 0.36) * w;
+
+        const rightWristX = THREE.MathUtils.lerp(0.06 + breathe * 0.02, -0.06 + Math.cos(wavePhase - 0.50) * 0.09, w);
+        const rightWristZ = Math.sin(wavePhase - 1.00) * 0.42 * w;
+
         if (leftArmRef.current) {
-          leftArmRef.current.rotation.x = THREE.MathUtils.lerp(leftArmRef.current.rotation.x, -0.04, 1 - Math.exp(-7 * delta));
-          leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, -0.22 + breathe * 0.025, 1 - Math.exp(-7 * delta));
-          leftArmRef.current.rotation.y = THREE.MathUtils.lerp(leftArmRef.current.rotation.y, 0.06, 1 - Math.exp(-7 * delta));
+          leftArmRef.current.rotation.x = THREE.MathUtils.lerp(leftArmRef.current.rotation.x, leftShoulderX, sArm);
+          leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, leftShoulderZ, sArm);
+          leftArmRef.current.rotation.y = THREE.MathUtils.lerp(leftArmRef.current.rotation.y, 0.06, sArm);
         }
         if (rightArmRef.current) {
-          rightArmRef.current.rotation.x = THREE.MathUtils.lerp(rightArmRef.current.rotation.x, -0.04, 1 - Math.exp(-7 * delta));
-          rightArmRef.current.rotation.z = THREE.MathUtils.lerp(rightArmRef.current.rotation.z, 0.22 - breathe * 0.025, 1 - Math.exp(-7 * delta));
-          rightArmRef.current.rotation.y = THREE.MathUtils.lerp(rightArmRef.current.rotation.y, -0.06, 1 - Math.exp(-7 * delta));
+          rightArmRef.current.rotation.x = THREE.MathUtils.lerp(rightArmRef.current.rotation.x, rightShoulderX, sArm);
+          rightArmRef.current.rotation.z = THREE.MathUtils.lerp(rightArmRef.current.rotation.z, rightShoulderZ, sArm);
+          rightArmRef.current.rotation.y = THREE.MathUtils.lerp(rightArmRef.current.rotation.y, rightShoulderY, sArm);
         }
         if (leftForearmRef.current) {
-          leftForearmRef.current.rotation.x = THREE.MathUtils.lerp(leftForearmRef.current.rotation.x, -0.26, 1 - Math.exp(-6 * delta));
-          leftForearmRef.current.rotation.z = THREE.MathUtils.lerp(leftForearmRef.current.rotation.z, 0, 1 - Math.exp(-6 * delta));
+          leftForearmRef.current.rotation.x = THREE.MathUtils.lerp(leftForearmRef.current.rotation.x, -0.26, sElbow);
+          leftForearmRef.current.rotation.z = THREE.MathUtils.lerp(leftForearmRef.current.rotation.z, 0, sElbow);
         }
         if (rightForearmRef.current) {
-          rightForearmRef.current.rotation.x = THREE.MathUtils.lerp(rightForearmRef.current.rotation.x, -0.26, 1 - Math.exp(-6 * delta));
-          rightForearmRef.current.rotation.z = THREE.MathUtils.lerp(rightForearmRef.current.rotation.z, 0, 1 - Math.exp(-6 * delta));
+          rightForearmRef.current.rotation.x = THREE.MathUtils.lerp(rightForearmRef.current.rotation.x, rightElbowX, sElbow);
+          rightForearmRef.current.rotation.z = THREE.MathUtils.lerp(rightForearmRef.current.rotation.z, rightElbowZ, sElbow);
         }
         if (leftHandRef.current) {
-          leftHandRef.current.rotation.x = THREE.MathUtils.lerp(leftHandRef.current.rotation.x, 0.06 + breathe * 0.02, 1 - Math.exp(-5 * delta));
-          leftHandRef.current.rotation.z = THREE.MathUtils.lerp(leftHandRef.current.rotation.z, 0, 1 - Math.exp(-5 * delta));
+          leftHandRef.current.rotation.x = THREE.MathUtils.lerp(leftHandRef.current.rotation.x, 0.06 + breathe * 0.02, sWrist);
+          leftHandRef.current.rotation.z = THREE.MathUtils.lerp(leftHandRef.current.rotation.z, 0, sWrist);
         }
         if (rightHandRef.current) {
-          rightHandRef.current.rotation.x = THREE.MathUtils.lerp(rightHandRef.current.rotation.x, 0.06 + breathe * 0.02, 1 - Math.exp(-5 * delta));
-          rightHandRef.current.rotation.z = THREE.MathUtils.lerp(rightHandRef.current.rotation.z, 0, 1 - Math.exp(-5 * delta));
+          rightHandRef.current.rotation.x = THREE.MathUtils.lerp(rightHandRef.current.rotation.x, rightWristX, sWrist);
+          rightHandRef.current.rotation.z = THREE.MathUtils.lerp(rightHandRef.current.rotation.z, rightWristZ, sWrist);
         }
 
         // Standing peacefully in the shallow pond
@@ -1008,26 +1123,30 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
         if (rightKneeRef.current) rightKneeRef.current.rotation.x = 0.08;
 
         if (bagRef.current) {
-          bagRef.current.position.y = 0.25 + breathe * 0.005;
-          bagRef.current.rotation.z = THREE.MathUtils.lerp(bagRef.current.rotation.z, 0.04, 1 - Math.exp(-8 * delta));
+          bagRef.current.position.y = 0.25 + breathe * 0.005 + Math.abs(Math.sin(wavePhase)) * 0.008 * w;
+          bagRef.current.rotation.z = THREE.MathUtils.lerp(bagRef.current.rotation.z, 0.04 + Math.sin(wavePhase - 0.7) * 0.05 * w, 1 - Math.exp(-8 * delta));
           bagRef.current.rotation.x = 0;
         }
         if (ahogeRef.current) {
-          ahogeRef.current.rotation.z = 0.22 + Math.sin(t * 2.4) * 0.08;
+          ahogeRef.current.rotation.z = 0.22 + Math.sin(t * 2.4) * 0.08 + Math.sin(wavePhase - 0.8) * 0.14 * w;
           ahogeRef.current.rotation.x = Math.sin(t * 1.6) * 0.05;
         }
         if (hairTuftLeftRef.current && hairTuftRightRef.current) {
           const sBob = 1 - Math.exp(-8 * delta);
-          hairTuftLeftRef.current.rotation.z = THREE.MathUtils.lerp(hairTuftLeftRef.current.rotation.z, -0.06 + breathe * 0.015, sBob);
-          hairTuftRightRef.current.rotation.z = THREE.MathUtils.lerp(hairTuftRightRef.current.rotation.z, 0.06 - breathe * 0.015, sBob);
+          hairTuftLeftRef.current.rotation.z = THREE.MathUtils.lerp(hairTuftLeftRef.current.rotation.z, -0.06 + breathe * 0.015 - Math.sin(wavePhase - 0.4) * 0.04 * w, sBob);
+          hairTuftRightRef.current.rotation.z = THREE.MathUtils.lerp(hairTuftRightRef.current.rotation.z, 0.06 - breathe * 0.015 - Math.sin(wavePhase - 0.4) * 0.04 * w, sBob);
           hairTuftLeftRef.current.rotation.x = THREE.MathUtils.lerp(hairTuftLeftRef.current.rotation.x, 0.05, sBob);
           hairTuftRightRef.current.rotation.x = THREE.MathUtils.lerp(hairTuftRightRef.current.rotation.x, 0.05, sBob);
         }
-        // Slow, delicate butterfly breathing flutter while idling
-        const idleWingAngle = 0.52 + Math.sin(t * 2.6) * 0.18;
+        // Smooth continuous butterfly phase: gentle breathing -> joyful rapid flutter while waving!
+        wingPhaseRef.current += delta * (2.6 + w * 14.5);
+        const wingCenter = 0.52 + w * 0.14;
+        const wingAmp = 0.18 + w * 0.34;
+        const idleWingAngle = wingCenter + Math.sin(wingPhaseRef.current) * wingAmp;
+        const sWing = 1 - Math.exp(-(6 + w * 10) * delta);
         if (leftWingRef.current && rightWingRef.current) {
-          leftWingRef.current.rotation.y = THREE.MathUtils.lerp(leftWingRef.current.rotation.y, -idleWingAngle, 1 - Math.exp(-6 * delta));
-          rightWingRef.current.rotation.y = THREE.MathUtils.lerp(rightWingRef.current.rotation.y, idleWingAngle, 1 - Math.exp(-6 * delta));
+          leftWingRef.current.rotation.y = THREE.MathUtils.lerp(leftWingRef.current.rotation.y, -idleWingAngle, sWing);
+          rightWingRef.current.rotation.y = THREE.MathUtils.lerp(rightWingRef.current.rotation.y, idleWingAngle, sWing);
         }
       }
     }
