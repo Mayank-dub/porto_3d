@@ -63,6 +63,14 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
   const waveBlendRef = useRef(0);
   const smileBlendRef = useRef(0);
   const wingPhaseRef = useRef(0);
+  const prevRotYRef = useRef(0);
+  const prevBodyYRef = useRef(0);
+  // Spring-damper cloth simulation state for realistic frock motion dynamics
+  const frockSpringRef = useRef({
+    swayX: 0, swayZ: 0, swayVX: 0, swayVZ: 0,
+    flare: 0, flareV: 0,
+    lift: 0, liftV: 0,
+  });
   const blinkState = useRef({
     timer: 2.2,       // Countdown until next blink
     phase: 'open',    // 'open' | 'closing' | 'closed' | 'opening'
@@ -224,6 +232,482 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
       headGeometries.faceGeo.dispose();
     };
   }, [headGeometries]);
+
+  // Tinkerbell Leaf-Petal Fairy Dress (8 pointed leaf petals + staggered inner lime petals) with GPU Cloth Dynamics
+  const frockAssets = useMemo(() => {
+    const uniforms = {
+      uTime: { value: 0 },
+      uSway: { value: new THREE.Vector2(0, 0) },    // Spring-damped hem lag (local X, Z)
+      uFlare: { value: 0 },                          // Centrifugal / airborne / skip billow
+      uLift: { value: 0 },                           // Vertical inertia lift on descent
+      uLegPush: { value: new THREE.Vector2(0, 0) },  // Left / right knee push
+      uFlutterAmp: { value: 0.010 },                 // Gentle breeze / sprint / wave ripple
+    };
+
+    // Sculpt botanical leaf-petal skirt texture (rich meadow green -> sunlit Tinkerbell lime tips + faint veins)
+    const leafCanvas = document.createElement('canvas');
+    leafCanvas.width = 256;
+    leafCanvas.height = 128;
+    const lctx = leafCanvas.getContext('2d');
+    const lGrad = lctx.createLinearGradient(0, 0, 0, 128);
+    lGrad.addColorStop(0.0, '#4a8c18');  // waist shadow
+    lGrad.addColorStop(0.35, '#6eb824'); // classic Tinkerbell meadow green
+    lGrad.addColorStop(0.75, '#8fd92e'); // bright sunlit leaf body
+    lGrad.addColorStop(1.0, '#b2f046');  // crisp luminous leaf tip
+    lctx.fillStyle = lGrad;
+    lctx.fillRect(0, 0, 256, 128);
+    // Subtle vertical leaf midribs & veins
+    for (let i = 0; i < 8; i++) {
+      const x = ((i + 0.5) / 8) * 256;
+      lctx.strokeStyle = 'rgba(220, 255, 165, 0.24)';
+      lctx.lineWidth = 1.6;
+      lctx.beginPath();
+      lctx.moveTo(x, 0);
+      lctx.lineTo(x, 128);
+      lctx.stroke();
+      for (let v = 1; v <= 4; v++) {
+        const vy = v * 24;
+        lctx.strokeStyle = 'rgba(72, 130, 20, 0.22)';
+        lctx.lineWidth = 1.0;
+        lctx.beginPath();
+        lctx.moveTo(x, vy);
+        lctx.lineTo(x - 11, vy + 14);
+        lctx.moveTo(x, vy);
+        lctx.lineTo(x + 11, vy + 14);
+        lctx.stroke();
+      }
+    }
+    const leafTex = new THREE.CanvasTexture(leafCanvas);
+    leafTex.colorSpace = THREE.SRGBColorSpace;
+    leafTex.wrapS = THREE.RepeatWrapping;
+    leafTex.wrapT = THREE.ClampToEdgeWrapping;
+    leafTex.needsUpdate = true;
+
+    // Helper: sculpts a pointed 8-petal Tinkerbell fairy-leaf skirt layer
+    const buildLeafSkirtGeo = (rTop, rBottom, baseHeight, tipDrop, phaseAngle, petalCount = 8) => {
+      const geo = new THREE.CylinderGeometry(rTop, rBottom, baseHeight, 64, 9, true);
+      const pos = geo.attributes.position;
+      const halfH = baseHeight * 0.5;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        const t = THREE.MathUtils.clamp((halfH - y) / baseHeight, 0, 1); // 0 = waist, 1 = tip edge
+        const ang = Math.atan2(x, z);
+        const shifted = (ang + phaseAngle) * (petalCount * 0.5);
+        // Pointed leaf silhouette: sharp dips at petal tips, soft V-notches between leaves
+        const wave = Math.abs(Math.sin(shifted)); // 0 at notch, 1 at leaf tip
+        const leafPoint = Math.pow(wave, 1.35);
+        const notchLift = (1.0 - leafPoint) * tipDrop * 0.72 * Math.pow(t, 1.15);
+        const tipExtend = leafPoint * tipDrop * 0.48 * Math.pow(t, 1.25);
+        // Soft natural outward cupping of each leaf petal
+        const cup = leafPoint * 0.022 * Math.pow(t, 1.30);
+        const r = Math.hypot(x, z) + cup + Math.sin((ang + phaseAngle) * petalCount) * 0.004 * t;
+        const ny = y + notchLift - tipExtend;
+        pos.setXYZ(i, Math.sin(ang) * r, ny, Math.cos(ang) * r);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    // Outer lush Tinkerbell leaf-green petal skirt (8 pointed leaves)
+    const frockGeo = buildLeafSkirtGeo(0.168, 0.246, 0.165, 0.082, 0.0, 8);
+    // Inner staggered bright chartreuse petal layer peeking gracefully between outer leaves
+    const ruffleGeo = buildLeafSkirtGeo(0.164, 0.226, 0.148, 0.068, Math.PI / 8, 8);
+
+    const applyClothShader = (mat, hemTopY, heightSpan, phaseOffset = 0) => {
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = uniforms.uTime;
+        shader.uniforms.uSway = uniforms.uSway;
+        shader.uniforms.uFlare = uniforms.uFlare;
+        shader.uniforms.uLift = uniforms.uLift;
+        shader.uniforms.uLegPush = uniforms.uLegPush;
+        shader.uniforms.uFlutterAmp = uniforms.uFlutterAmp;
+        shader.vertexShader = `
+          uniform float uTime;
+          uniform vec2 uSway;
+          uniform float uFlare;
+          uniform float uLift;
+          uniform vec2 uLegPush;
+          uniform float uFlutterAmp;
+        ` + shader.vertexShader;
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float hT = clamp((${hemTopY.toFixed(4)} - position.y) / ${heightSpan.toFixed(4)}, 0.0, 1.0);
+          float wMask = pow(hT, 1.45);
+          float ang = atan(position.x, position.z);
+          float rad = length(position.xz);
+          vec2 dirXZ = rad > 0.0001 ? position.xz / rad : vec2(0.0, 1.0);
+
+          // 1. Velocity / turn-lag spring sway
+          transformed.x += uSway.x * wMask;
+          transformed.z += uSway.y * wMask;
+
+          // 2. Radial billow flare from jump descent, spinning turns, and bouncy hops
+          float flareAmt = uFlare * wMask;
+          transformed.xz += dirXZ * flareAmt;
+          transformed.y += (uLift + max(0.0, flareAmt) * 0.34) * wMask;
+
+          // 3. Soft knee push so swinging legs gently ripple the front/back leaf petals
+          float leftMask = smoothstep(0.04, -0.14, position.x);
+          float rightMask = smoothstep(-0.04, 0.14, position.x);
+          float legZ = leftMask * (-uLegPush.x) + rightMask * (-uLegPush.y);
+          float kneeSide = smoothstep(0.05, 0.95, abs(position.z) / max(rad, 0.001));
+          transformed.z += legZ * 0.068 * wMask * (0.45 + 0.55 * kneeSide);
+          transformed.xz += dirXZ * abs(legZ) * 0.022 * wMask;
+
+          // 4. Delicate traveling leaf-petal ripple (wind + sprint + joyful wave)
+          float ripple = sin(ang * 5.0 - uTime * 5.2 + ${phaseOffset.toFixed(2)}) * 0.65
+                       + cos(ang * 3.0 + uTime * 3.4 - ${phaseOffset.toFixed(2)}) * 0.35;
+          transformed.xz += dirXZ * ripple * uFlutterAmp * wMask;
+          transformed.y += ripple * uFlutterAmp * 0.42 * wMask;
+          `
+        );
+      };
+      return mat;
+    };
+
+    const frockMat = applyClothShader(
+      new THREE.MeshStandardMaterial({
+        map: leafTex,
+        roughness: 0.52,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+      }),
+      0.0825,
+      0.20,
+      0.0
+    );
+
+    const ruffleMat = applyClothShader(
+      new THREE.MeshStandardMaterial({
+        color: '#a3e635',
+        roughness: 0.50,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+      }),
+      0.074,
+      0.18,
+      0.45
+    );
+
+    return { frockGeo, ruffleGeo, frockMat, ruffleMat, leafTex, uniforms };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      frockAssets.frockGeo.dispose();
+      frockAssets.ruffleGeo.dispose();
+      frockAssets.frockMat.dispose();
+      frockAssets.ruffleMat.dispose();
+      frockAssets.leafTex.dispose();
+    };
+  }, [frockAssets]);
+
+  // Realistic Layered Short-Bob Hair Strands with Silky Fiber Texture & GPU Running Wave Physics
+  const hairAssets = useMemo(() => {
+    const uniforms = {
+      uTime: { value: 0 },
+      uHairSway: { value: new THREE.Vector3(0, 0, 0) }, // Spring-damped trailing velocity lag
+      uHairFlare: { value: 0 },                           // Sprint / hop / airborne outward fan
+      uHairWaveAmp: { value: 0.012 },                     // Gentle idle breeze -> dynamic run wave
+      uHairWaveFreq: { value: 5.5 },                      // Wave speed scales up while running
+    };
+
+    // 1. Silky Tinkerbell Honey-Blonde Hair Fiber Texture (148 golden strands + dual sheen bands)
+    const texW = 256;
+    const texH = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = texW;
+    canvas.height = texH;
+    const ctx = canvas.getContext('2d');
+
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, texH);
+    baseGrad.addColorStop(0.0, '#9a6516');  // warm honey root depth
+    baseGrad.addColorStop(0.24, '#d1982e'); // rich golden honey
+    baseGrad.addColorStop(0.52, '#f4cf62'); // luminous Tinkerbell sunlit blonde
+    baseGrad.addColorStop(0.80, '#dfa738'); // silky warm butter gold
+    baseGrad.addColorStop(1.0, '#b57a1c');  // delicate honey tip shadow
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, texW, texH);
+
+    // 148 fine silky blonde hair fibers with champagne/honey/amber tones
+    for (let i = 0; i < 148; i++) {
+      const x = (i / 148) * texW + Math.sin(i * 3.7) * 1.1;
+      const isHighlight = i % 5 === 0;
+      const isMidTone = i % 3 === 0;
+      ctx.strokeStyle = isHighlight
+        ? 'rgba(255, 245, 198, 0.42)'
+        : isMidTone
+          ? 'rgba(218, 158, 52, 0.34)'
+          : 'rgba(138, 86, 18, 0.24)';
+      ctx.lineWidth = isHighlight ? 1.15 : 1.7;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.bezierCurveTo(
+        x + Math.sin(i * 1.9) * 2.4, texH * 0.34,
+        x - Math.cos(i * 2.3) * 2.6, texH * 0.68,
+        x + Math.sin(i * 4.1) * 1.8, texH
+      );
+      ctx.stroke();
+    }
+
+    // Primary silky champagne-gold angel-ring sheen band
+    const sheenGrad = ctx.createLinearGradient(0, texH * 0.20, 0, texH * 0.42);
+    sheenGrad.addColorStop(0.0, 'rgba(255, 248, 206, 0.0)');
+    sheenGrad.addColorStop(0.45, 'rgba(255, 248, 206, 0.34)');
+    sheenGrad.addColorStop(0.75, 'rgba(255, 232, 160, 0.16)');
+    sheenGrad.addColorStop(1.0, 'rgba(255, 248, 206, 0.0)');
+    ctx.fillStyle = sheenGrad;
+    ctx.fillRect(0, texH * 0.20, texW, texH * 0.22);
+
+    // Subtle secondary lower golden bounce sheen
+    const subSheen = ctx.createLinearGradient(0, texH * 0.68, 0, texH * 0.84);
+    subSheen.addColorStop(0.0, 'rgba(255, 236, 174, 0.0)');
+    subSheen.addColorStop(0.5, 'rgba(255, 236, 174, 0.18)');
+    subSheen.addColorStop(1.0, 'rgba(255, 236, 174, 0.0)');
+    ctx.fillStyle = subSheen;
+    ctx.fillRect(0, texH * 0.68, texW, texH * 0.16);
+
+    const hairTex = new THREE.CanvasTexture(canvas);
+    hairTex.colorSpace = THREE.SRGBColorSpace;
+    hairTex.wrapS = THREE.RepeatWrapping;
+    hairTex.wrapT = THREE.ClampToEdgeWrapping;
+    hairTex.anisotropy = 4;
+    hairTex.needsUpdate = true;
+
+    // 2. Build merged BufferGeometry of sculpted curved ribbon hair locks
+    const posArr = [];
+    const normArr = [];
+    const uvArr = [];
+    const strandTArr = [];
+    const strandPhaseArr = [];
+    const strandFlexArr = [];
+    const idxArr = [];
+    let vertOffset = 0;
+
+    const addLock = ({ pts, widthRoot, widthTip, thickRatio = 0.56, lengthSegs = 8, radialSegs = 6, phase = 0, flex = 1.0 }) => {
+      const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+      const tangent = new THREE.Vector3();
+      const radialOut = new THREE.Vector3();
+      const side = new THREE.Vector3();
+      const flat = new THREE.Vector3();
+      const normalV = new THREE.Vector3();
+      const ringStart = vertOffset;
+
+      for (let i = 0; i <= lengthSegs; i++) {
+        const t = i / lengthSegs;
+        const center = curve.getPointAt(t);
+        curve.getTangentAt(t, tangent).normalize();
+
+        // Orient flat ribbon face outward from head center (0, -0.02, 0) so locks lie naturally
+        radialOut.set(center.x, (center.y + 0.02) * 0.25, center.z);
+        if (radialOut.lengthSq() < 0.0001) radialOut.set(0, 0, 1);
+        radialOut.normalize();
+
+        side.crossVectors(tangent, radialOut);
+        if (side.lengthSq() < 0.0001) side.set(1, 0, 0);
+        side.normalize();
+        flat.crossVectors(side, tangent).normalize();
+
+        // Natural soft fullness swelling slightly in the middle, tapering cleanly to a feather tip
+        const belly = Math.sin(t * Math.PI) * 0.18;
+        const taper = Math.pow(1.0 - t, 0.78);
+        const halfW = (widthRoot * taper + widthTip * (1.0 - taper)) * (1.0 + belly);
+        const halfD = halfW * thickRatio;
+
+        for (let j = 0; j <= radialSegs; j++) {
+          const u = j / radialSegs;
+          const ang = u * Math.PI * 2;
+          const ca = Math.cos(ang);
+          const sa = Math.sin(ang);
+          // Subtle soft fluted crest for strand definition
+          const flute = 1.0 + Math.cos(ang * 2.0) * 0.08 * (1.0 - t * 0.5);
+
+          const ox = side.x * ca * halfW * flute + flat.x * sa * halfD;
+          const oy = side.y * ca * halfW * flute + flat.y * sa * halfD;
+          const oz = side.z * ca * halfW * flute + flat.z * sa * halfD;
+
+          posArr.push(center.x + ox, center.y + oy, center.z + oz);
+
+          normalV.set(
+            side.x * (ca / Math.max(halfW, 0.0005)) + flat.x * (sa / Math.max(halfD, 0.0005)),
+            side.y * (ca / Math.max(halfW, 0.0005)) + flat.y * (sa / Math.max(halfD, 0.0005)),
+            side.z * (ca / Math.max(halfW, 0.0005)) + flat.z * (sa / Math.max(halfD, 0.0005))
+          );
+          if (normalV.lengthSq() > 0.00001) normalV.normalize();
+          else normalV.copy(flat);
+          normArr.push(normalV.x, normalV.y, normalV.z);
+
+          uvArr.push(u, t);
+          strandTArr.push(t);
+          strandPhaseArr.push(phase);
+          strandFlexArr.push(flex);
+          vertOffset++;
+        }
+      }
+
+      const stride = radialSegs + 1;
+      for (let i = 0; i < lengthSegs; i++) {
+        for (let j = 0; j < radialSegs; j++) {
+          const a = ringStart + i * stride + j;
+          const b = a + 1;
+          const c = a + stride;
+          const d = c + 1;
+          idxArr.push(a, c, b, b, c, d);
+        }
+      }
+    };
+
+    // A. Tinkerbell's Iconic Side-Swept Honey-Blonde Forehead Bangs (airy curve above eyes)
+    const bangSpecs = [
+      { pts: [[-0.085, 0.205, 0.045], [-0.025, 0.178, 0.156], [0.045, 0.132, 0.188], [0.102, 0.088, 0.174]], wr: 0.056, wt: 0.009, flex: 0.34, ph: 0.2 },
+      { pts: [[-0.052, 0.212, 0.052], [0.012, 0.176, 0.162], [0.075, 0.125, 0.184], [0.132, 0.076, 0.156]], wr: 0.050, wt: 0.007, flex: 0.36, ph: 0.9 },
+      { pts: [[-0.118, 0.194, 0.036], [-0.088, 0.152, 0.142], [-0.042, 0.110, 0.182], [0.010, 0.088, 0.188]], wr: 0.048, wt: 0.006, flex: 0.30, ph: 1.5 },
+      { pts: [[-0.142, 0.182, 0.022], [-0.142, 0.138, 0.116], [-0.118, 0.095, 0.158], [-0.086, 0.072, 0.168]], wr: 0.044, wt: 0.006, flex: 0.32, ph: 2.1 },
+      { pts: [[0.032, 0.208, 0.048], [0.098, 0.168, 0.140], [0.148, 0.116, 0.152], [0.172, 0.068, 0.126]], wr: 0.048, wt: 0.007, flex: 0.38, ph: 2.7 },
+      { pts: [[-0.098, 0.210, 0.032], [-0.042, 0.196, 0.142], [0.028, 0.164, 0.178], [0.088, 0.124, 0.178]], wr: 0.042, wt: 0.008, flex: 0.28, ph: 3.4 },
+    ];
+    bangSpecs.forEach((s) => addLock({
+      pts: s.pts,
+      widthRoot: s.wr,
+      widthTip: s.wt,
+      thickRatio: 0.44,
+      lengthSegs: 11,
+      radialSegs: 8,
+      phase: s.ph,
+      flex: s.flex,
+    }));
+
+    // B. Delicate Cheek & Temple Wisps (soft fluttering golden tendrils framing her face!)
+    [-1, 1].forEach((s) => {
+      addLock({
+        pts: [
+          [s * 0.152, 0.148, 0.072],
+          [s * 0.192, 0.078, 0.092],
+          [s * 0.196, -0.005, 0.098],
+          [s * 0.168, -0.078, 0.096],
+        ],
+        widthRoot: 0.024,
+        widthTip: 0.004,
+        thickRatio: 0.46,
+        lengthSegs: 11,
+        radialSegs: 6,
+        phase: s < 0 ? 1.1 : 2.8,
+        flex: 0.96,
+      });
+      addLock({
+        pts: [
+          [s * 0.166, 0.132, 0.040],
+          [s * 0.208, 0.060, 0.056],
+          [s * 0.210, -0.022, 0.062],
+          [s * 0.184, -0.094, 0.060],
+        ],
+        widthRoot: 0.019,
+        widthTip: 0.003,
+        thickRatio: 0.44,
+        lengthSegs: 11,
+        radialSegs: 6,
+        phase: s < 0 ? 3.8 : 5.2,
+        flex: 1.08,
+      });
+    });
+
+    // C. Sleek Swept-Up Sides & Nape Strands (brushed cleanly upward into the high top-bun!)
+    const sweepCount = 14;
+    for (let k = 0; k < sweepCount; k++) {
+      const u = k / (sweepCount - 1); // sweeps continuously around left side -> back nape -> right side
+      const theta = (u - 0.5) * Math.PI * 1.48;
+      const rx = Math.sin(theta);
+      const rz = -Math.cos(theta);
+      const sideBias = Math.abs(rx);
+      addLock({
+        pts: [
+          [rx * 0.162, -0.068 + sideBias * 0.065, rz * 0.155 - 0.012],
+          [rx * 0.198, 0.045, rz * 0.192 - 0.018],
+          [rx * 0.145, 0.152, rz * 0.138 - 0.024],
+          [rx * 0.048, 0.218, rz * 0.042 - 0.028],
+        ],
+        widthRoot: 0.044,
+        widthTip: 0.026,
+        thickRatio: 0.46,
+        lengthSegs: 10,
+        radialSegs: 6,
+        phase: 0.5 + k * 0.42,
+        flex: 0.08, // pinned smoothly up into bun!
+      });
+    }
+
+    // D. Playful Swirling Top-Bun Ribbon Wisps (wave softly as she runs & jumps!)
+    addLock({
+      pts: [
+        [0.022, 0.295, -0.045],
+        [0.068, 0.345, -0.065],
+        [0.105, 0.320, -0.098],
+        [0.092, 0.265, -0.125],
+      ],
+      widthRoot: 0.026,
+      widthTip: 0.004,
+      thickRatio: 0.50,
+      lengthSegs: 12,
+      radialSegs: 6,
+      phase: 0.8,
+      flex: 1.55,
+    });
+    addLock({
+      pts: [
+        [-0.025, 0.312, -0.032],
+        [-0.055, 0.368, -0.055],
+        [-0.088, 0.345, -0.086],
+        [-0.072, 0.295, -0.112],
+      ],
+      widthRoot: 0.022,
+      widthTip: 0.003,
+      thickRatio: 0.50,
+      lengthSegs: 12,
+      radialSegs: 6,
+      phase: 2.9,
+      flex: 1.65,
+    });
+
+    const strandGeo = new THREE.BufferGeometry();
+    strandGeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+    strandGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normArr, 3));
+    strandGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+    strandGeo.setIndex(idxArr);
+
+    const strandMat = new THREE.MeshStandardMaterial({
+      map: hairTex,
+      roughness: 0.48,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+
+    const capMat = new THREE.MeshStandardMaterial({
+      color: '#cf922a',
+      roughness: 0.50,
+      metalness: 0.06,
+    });
+
+    const bunMat = new THREE.MeshStandardMaterial({
+      map: hairTex,
+      roughness: 0.48,
+      metalness: 0.04,
+    });
+
+    return { strandGeo, strandMat, capMat, bunMat, hairTex };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      hairAssets.strandGeo.dispose();
+      hairAssets.strandMat.dispose();
+      hairAssets.capMat.dispose();
+      hairAssets.bunMat.dispose();
+      hairAssets.hairTex.dispose();
+    };
+  }, [hairAssets]);
 
   // High-Resolution Painted Kotaro Kashima Face Texture with Blink Support
   const { faceTexture, redrawFace } = useMemo(() => {
@@ -1151,6 +1635,79 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
       }
     }
 
+    // 5b. Realistic Spring-Damper Cloth Dynamics for Frock & Petticoat Ruffle
+    {
+      const fs = frockSpringRef.current;
+      const fu = frockAssets.uniforms;
+      fu.uTime.value = t;
+
+      // Rotate world horizontal velocity into character local frame (+Z forward, +X left)
+      const cosR = Math.cos(currentRotY.current);
+      const sinR = Math.sin(currentRotY.current);
+      const localVelZ = vel.current.x * sinR + vel.current.y * cosR;
+      const localVelX = vel.current.x * cosR - vel.current.y * sinR;
+
+      // Angular turning velocity drives centrifugal side sway & skirt flare
+      let rotDelta = currentRotY.current - prevRotYRef.current;
+      if (rotDelta > Math.PI) rotDelta -= Math.PI * 2;
+      if (rotDelta < -Math.PI) rotDelta += Math.PI * 2;
+      const turnRate = rotDelta / Math.max(delta, 0.008);
+      prevRotYRef.current = currentRotY.current;
+
+      // Vertical speed (includes both Spacebar jumps and buoyant water-skip hops!)
+      const curBodyY = groupRef.current ? groupRef.current.position.y : pos.current.y;
+      const instVelY = (curBodyY - prevBodyYRef.current) / Math.max(delta, 0.008);
+      prevBodyYRef.current = curBodyY;
+
+      // Desired cloth hem lag (trails dynamically behind movement & turn inertia)
+      const targetSwayX = THREE.MathUtils.clamp(-localVelX * 0.019 - turnRate * 0.028, -0.115, 0.115);
+      const targetSwayZ = THREE.MathUtils.clamp(-localVelZ * 0.022, -0.125, 0.095);
+
+      // Juicy skip/hop/jump billow: bounces & puffs outward rhythmically on every skip!
+      const hopStrideFrock = keys.current.shift ? 3.7 : 2.8;
+      const hopPhaseFrock = isMoving.current ? (hopDist.current % hopStrideFrock) / hopStrideFrock : 0;
+      const skipBounce = isGrounded.current && isMoving.current
+        ? Math.pow(Math.sin(hopPhaseFrock * Math.PI), 0.75) * 0.048
+        : 0.0;
+      const fallBillow = Math.max(0, -instVelY) * 0.026;
+      const airExtra = !isGrounded.current ? 0.036 : 0.0;
+      const spinFlare = Math.min(0.060, Math.abs(turnRate) * 0.020);
+      const targetFlare = THREE.MathUtils.clamp(fallBillow + airExtra + spinFlare + skipBounce, -0.012, 0.125);
+
+      // Vertical bounce inertia: tucks slightly on push-off, floats playfully up at apex/descent
+      const targetLift = THREE.MathUtils.clamp(-instVelY * 0.014, -0.032, 0.056);
+
+      // Bouncier underdamped harmonic spring for juicy cloth overshoot & settle on skips
+      const kSway = 68.0;
+      const dSway = 6.0;
+      fs.swayVX += ((targetSwayX - fs.swayX) * kSway - fs.swayVX * dSway) * delta;
+      fs.swayVZ += ((targetSwayZ - fs.swayZ) * kSway - fs.swayVZ * dSway) * delta;
+      fs.swayX += fs.swayVX * delta;
+      fs.swayZ += fs.swayVZ * delta;
+
+      const kFlare = 54.0;
+      const dFlare = 4.9;
+      fs.flareV += ((targetFlare - fs.flare) * kFlare - fs.flareV * dFlare) * delta;
+      fs.flare += fs.flareV * delta;
+
+      const kLift = 62.0;
+      const dLift = 5.4;
+      fs.liftV += ((targetLift - fs.lift) * kLift - fs.liftV * dLift) * delta;
+      fs.lift += fs.liftV * delta;
+
+      fu.uSway.value.set(fs.swayX, fs.swayZ);
+      fu.uFlare.value = fs.flare;
+      fu.uLift.value = fs.lift;
+      fu.uLegPush.value.set(
+        leftLegRef.current ? leftLegRef.current.rotation.x : 0,
+        rightLegRef.current ? rightLegRef.current.rotation.x : 0
+      );
+      const flutterTarget = isMoving.current
+        ? 0.028 + currentSpeed * 0.0022
+        : 0.006 + waveBlendRef.current * 0.012;
+      fu.uFlutterAmp.value = THREE.MathUtils.lerp(fu.uFlutterAmp.value, flutterTarget, 1 - Math.exp(-7 * delta));
+    }
+
     // Crisp Angelic Tiptoe Contact Rings anchored to water surface
     if (shadowRef.current) {
       shadowRef.current.position.y = 0.010 - pos.current.y;
@@ -1226,95 +1783,70 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
       {/* ==================================================================== */}
       <group ref={bodyGroupRef} position={[0, 0, 0]} scale={[PLAYER_SCALE, PLAYER_SCALE, PLAYER_SCALE]}>
 
-        {/* 1. PELVIS & CHUBBY BLOOMER OVERALLS */}
-        <group position={[0, 0.24, 0]}>
-          {/* Main Bloomer Shorts (Chubby, bell-shaped toddler diaper/dungarees) */}
-          <mesh position={[0, 0, 0]}>
-            <cylinderGeometry args={[0.18, 0.22, 0.16, 20]} />
-            <meshStandardMaterial color="#e11d48" roughness={0.65} />
+        {/* 1. PELVIS & TINKERBELL LEAF-PETAL FAIRY SKIRT WITH JUICY SKIP MOTION */}
+        <group position={[0, 0.25, 0]}>
+          {/* Inner matching soft lime shorts tucked safely inside */}
+          <mesh position={[0, 0.01, 0]}>
+            <cylinderGeometry args={[0.156, 0.168, 0.10, 16]} />
+            <meshStandardMaterial color="#84cc16" roughness={0.62} />
           </mesh>
-          {/* White Bloomer Undershorts Ruff Trim emerging at thighs */}
-          <mesh position={[0, -0.065, 0]}>
-            <cylinderGeometry args={[0.19, 0.20, 0.04, 20]} />
-            <meshStandardMaterial color="#fefefe" roughness={0.70} />
-          </mesh>
+          {/* Outer 8-pointed meadow-green leaf petal skirt */}
+          <mesh position={[0, 0, 0]} geometry={frockAssets.frockGeo} material={frockAssets.frockMat} />
+          {/* Inner staggered bright chartreuse petal layer peeking between outer leaves */}
+          <mesh position={[0, 0.008, 0]} geometry={frockAssets.ruffleGeo} material={frockAssets.ruffleMat} />
         </group>
 
-        {/* 2. CHUBBY TUMMY & SUNNY YELLOW SHIRT */}
+        {/* 2. TINKERBELL STRAPLESS SWEETHEART LEAF BODICE & BARE SHOULDERS */}
         <group position={[0, 0.36, 0]}>
-          {/* Sunny Canary Yellow Inner T-Shirt */}
-          <mesh position={[0, 0.04, 0]}>
-            <cylinderGeometry args={[0.16, 0.185, 0.16, 20]} />
-            <meshStandardMaterial color="#fde047" roughness={0.60} />
+          {/* Soft bare peach upper chest & neck */}
+          <mesh position={[0, 0.085, 0]}>
+            <cylinderGeometry args={[0.118, 0.155, 0.11, 20]} />
+            <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
           </mesh>
-          {/* Pinafore Bib / Front Apron Panel */}
-          <mesh position={[0, 0.035, 0.015]}>
-            <cylinderGeometry args={[0.165, 0.188, 0.15, 20]} />
-            <meshStandardMaterial color="#e11d48" roughness={0.65} />
+          {/* Fitted leaf-green sweetheart bodice */}
+          <mesh position={[0, 0.018, 0]}>
+            <cylinderGeometry args={[0.156, 0.168, 0.135, 22]} />
+            <meshStandardMaterial color="#6eb824" roughness={0.52} />
           </mesh>
-          {/* Rounded Yellow Peter Pan Collar */}
-          <mesh position={[0, 0.12, 0.05]} rotation={[0.4, 0, 0]}>
-            <torusGeometry args={[0.075, 0.022, 10, 20, Math.PI]} />
-            <meshStandardMaterial color="#fef08a" roughness={0.55} />
+          {/* Sweetheart front curved leaf-petal bust trim */}
+          <mesh position={[-0.056, 0.078, 0.132]} rotation={[0.15, -0.25, 0.24]} scale={[1.15, 0.85, 0.55]}>
+            <sphereGeometry args={[0.054, 14, 12]} />
+            <meshStandardMaterial color="#8fd92e" roughness={0.48} />
           </mesh>
-          {/* Wooden Yellow Overall Buttons on Pinafore Straps */}
-          <mesh position={[-0.08, 0.09, 0.15]} rotation={[0, 0, 0]}>
-            <sphereGeometry args={[0.024, 12, 12]} />
-            <meshStandardMaterial color="#facc15" roughness={0.4} />
+          <mesh position={[0.056, 0.078, 0.132]} rotation={[0.15, 0.25, -0.24]} scale={[1.15, 0.85, 0.55]}>
+            <sphereGeometry args={[0.054, 14, 12]} />
+            <meshStandardMaterial color="#8fd92e" roughness={0.48} />
           </mesh>
-          <mesh position={[0.08, 0.09, 0.15]} rotation={[0, 0, 0]}>
-            <sphereGeometry args={[0.024, 12, 12]} />
-            <meshStandardMaterial color="#facc15" roughness={0.4} />
+          {/* Delicate brighter lime leaf-waist sash */}
+          <mesh position={[0, -0.044, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.168, 0.015, 10, 28]} />
+            <meshStandardMaterial color="#a3e635" roughness={0.46} />
           </mesh>
         </group>
 
-        {/* 3. CROSSBODY ADVENTURE SATCHEL / CANTEEN POUCH */}
-        <group ref={bagRef} position={[0.14, 0.25, 0.06]}>
-          {/* Caramel Leather Pouch */}
-          <mesh rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.065, 0.065, 0.045, 16]} />
-            <meshStandardMaterial color="#b45309" roughness={0.55} />
-          </mesh>
-          {/* Pouch Front Flap with Golden Clasp */}
-          <mesh position={[0.025, 0.01, 0.02]} rotation={[0, 0.2, 0]}>
-            <boxGeometry args={[0.04, 0.07, 0.03]} />
-            <meshStandardMaterial color="#92400e" roughness={0.5} />
-          </mesh>
-          <mesh position={[0.046, 0.01, 0.025]}>
-            <sphereGeometry args={[0.010, 8, 8]} />
-            <meshStandardMaterial color="#fef08a" roughness={0.3} metalness={0.6} />
-          </mesh>
-        </group>
-        {/* Leather Crossbody Strap going over Left Shoulder */}
-        <mesh position={[-0.01, 0.38, 0.08]} rotation={[0.2, -0.15, -0.72]}>
-          <cylinderGeometry args={[0.012, 0.012, 0.38, 8]} />
-          <meshStandardMaterial color="#78350f" roughness={0.6} />
-        </mesh>
-
-        {/* 4. CHUBBY TODDLER LEGS (Jointed Hip -> Thigh -> Knee -> Calf & Feet) */}
+        {/* 4. CHUBBY TODDLER LEGS & TINKERBELL GREEN FAIRY SLIPPERS WITH WHITE POM-POMS */}
         {/* Left Leg */}
         <group ref={leftLegRef} position={[-0.095, 0.22, 0]}>
           {/* Chubby Thigh */}
           <mesh position={[0, -0.06, 0]}>
             <cylinderGeometry args={[0.062, 0.052, 0.12, 16]} />
-            <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+            <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
           </mesh>
           {/* Dimpled Knee & Lower Calf */}
           <group ref={leftKneeRef} position={[0, -0.11, 0]}>
             <mesh position={[0, -0.05, 0]}>
               <cylinderGeometry args={[0.050, 0.044, 0.11, 14]} />
-              <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+              <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
             </mesh>
-            {/* Cute Bare Foot / Water Sandal splashing in pond */}
+            {/* Leaf-Green Fairy Slipper with Fluffy White Pom-Pom */}
             <group position={[0, -0.10, 0.03]}>
-              <mesh>
-                <boxGeometry args={[0.075, 0.042, 0.12]} />
-                <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+              <mesh scale={[0.92, 0.62, 1.32]}>
+                <sphereGeometry args={[0.048, 14, 12]} />
+                <meshStandardMaterial color="#65a30d" roughness={0.48} />
               </mesh>
-              {/* Soft Rounded Toes */}
-              <mesh position={[0, -0.005, 0.055]}>
-                <sphereGeometry args={[0.032, 12, 12]} />
-                <meshStandardMaterial color="#fca5a5" roughness={0.60} />
+              <mesh position={[0, 0.028, 0.046]}>
+                <sphereGeometry args={[0.028, 12, 12]} />
+                <meshStandardMaterial color="#f8fafc" roughness={0.85} />
               </mesh>
             </group>
           </group>
@@ -1325,62 +1857,61 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
           {/* Chubby Thigh */}
           <mesh position={[0, -0.06, 0]}>
             <cylinderGeometry args={[0.062, 0.052, 0.12, 16]} />
-            <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+            <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
           </mesh>
           {/* Dimpled Knee & Lower Calf */}
           <group ref={rightKneeRef} position={[0, -0.11, 0]}>
             <mesh position={[0, -0.05, 0]}>
               <cylinderGeometry args={[0.050, 0.044, 0.11, 14]} />
-              <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+              <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
             </mesh>
-            {/* Cute Bare Foot / Water Sandal splashing in pond */}
+            {/* Leaf-Green Fairy Slipper with Fluffy White Pom-Pom */}
             <group position={[0, -0.10, 0.03]}>
-              <mesh>
-                <boxGeometry args={[0.075, 0.042, 0.12]} />
-                <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+              <mesh scale={[0.92, 0.62, 1.32]}>
+                <sphereGeometry args={[0.048, 14, 12]} />
+                <meshStandardMaterial color="#65a30d" roughness={0.48} />
               </mesh>
-              {/* Soft Rounded Toes */}
-              <mesh position={[0, -0.005, 0.055]}>
-                <sphereGeometry args={[0.032, 12, 12]} />
-                <meshStandardMaterial color="#fca5a5" roughness={0.60} />
+              <mesh position={[0, 0.028, 0.046]}>
+                <sphereGeometry args={[0.028, 12, 12]} />
+                <meshStandardMaterial color="#f8fafc" roughness={0.85} />
               </mesh>
             </group>
           </group>
         </group>
 
-        {/* 5. CHUBBY ARMS (High-Guard Balance & Wing-Flapping Posing) */}
+        {/* 5. CHUBBY ARMS (Bare Fairy Shoulders matching Tinkerbell Dress) */}
         {/* Left Arm */}
         <group ref={leftArmRef} position={[-0.185, 0.45, 0]}>
-          {/* Puffy Yellow Shirt Sleeve */}
+          {/* Smooth Bare Peach Shoulder */}
           <mesh position={[0, 0, 0]}>
-            <sphereGeometry args={[0.062, 14, 14]} />
-            <meshStandardMaterial color="#fde047" roughness={0.6} />
+            <sphereGeometry args={[0.048, 14, 14]} />
+            <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
           </mesh>
           {/* Chubby Upper Arm */}
           <mesh position={[0, -0.05, 0]}>
             <cylinderGeometry args={[0.045, 0.040, 0.10, 12]} />
-            <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+            <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
           </mesh>
           {/* Elbow Joint & Forearm */}
           <group ref={leftForearmRef} position={[0, -0.10, 0]}>
             {/* Rounded Elbow Joint */}
             <mesh position={[0, 0, 0]}>
               <sphereGeometry args={[0.039, 10, 10]} />
-              <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+              <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
             </mesh>
             <mesh position={[0, -0.045, 0]}>
               <cylinderGeometry args={[0.039, 0.035, 0.09, 12]} />
-              <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+              <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
             </mesh>
             {/* Articulated Wrist & Cute Toddler Hand with Thumb */}
             <group ref={leftHandRef} position={[0, -0.09, 0]}>
               <mesh>
                 <sphereGeometry args={[0.038, 12, 12]} />
-                <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+                <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
               </mesh>
               <mesh position={[0.022, 0.005, 0.015]}>
                 <sphereGeometry args={[0.015, 8, 8]} />
-                <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+                <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
               </mesh>
             </group>
           </group>
@@ -1388,36 +1919,36 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
 
         {/* Right Arm */}
         <group ref={rightArmRef} position={[0.185, 0.45, 0]}>
-          {/* Puffy Yellow Shirt Sleeve */}
+          {/* Smooth Bare Peach Shoulder */}
           <mesh position={[0, 0, 0]}>
-            <sphereGeometry args={[0.062, 14, 14]} />
-            <meshStandardMaterial color="#fde047" roughness={0.6} />
+            <sphereGeometry args={[0.048, 14, 14]} />
+            <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
           </mesh>
           {/* Chubby Upper Arm */}
           <mesh position={[0, -0.05, 0]}>
             <cylinderGeometry args={[0.045, 0.040, 0.10, 12]} />
-            <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+            <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
           </mesh>
           {/* Elbow Joint & Forearm */}
           <group ref={rightForearmRef} position={[0, -0.10, 0]}>
             {/* Rounded Elbow Joint */}
             <mesh position={[0, 0, 0]}>
               <sphereGeometry args={[0.039, 10, 10]} />
-              <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+              <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
             </mesh>
             <mesh position={[0, -0.045, 0]}>
               <cylinderGeometry args={[0.039, 0.035, 0.09, 12]} />
-              <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+              <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
             </mesh>
             {/* Articulated Wrist & Cute Toddler Hand with Thumb */}
             <group ref={rightHandRef} position={[0, -0.09, 0]}>
               <mesh>
                 <sphereGeometry args={[0.038, 12, 12]} />
-                <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+                <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
               </mesh>
               <mesh position={[-0.022, 0.005, 0.015]}>
                 <sphereGeometry args={[0.015, 8, 8]} />
-                <meshStandardMaterial color="#fcd3b8" roughness={0.55} />
+                <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
               </mesh>
             </group>
           </group>
@@ -1443,141 +1974,37 @@ export default function Player({ posRef, isMovingRef, isGroundedRef }) {
             />
           </mesh>
 
-          {/* Tiny Subtle Kotaro Toddler Nose Bump */}
+          {/* Tiny Subtle Kotaro Toddler Nose Bump (exact matching skin tone) */}
           <mesh position={[0, 0.088, 0.193]} scale={[0.68, 0.56, 0.42]}>
             <sphereGeometry args={[0.011, 10, 10]} />
-            <meshStandardMaterial color="#fbd2bc" emissive="#f8c3a8" emissiveIntensity={0.1} roughness={0.56} />
+            <meshStandardMaterial color="#ffe2cf" emissive="#ffd1b8" emissiveIntensity={0.14} roughness={0.56} />
           </mesh>
 
-          {/* Fluffy, Voluminous Anime Kid Hairstyle (Plush Crown, Puffs & Clean Face Framing) */}
+          {/* Iconic Tinkerbell Honey-Blonde High-Bun Hairstyle */}
           <group position={[0, 0.14, 0]}>
-            {/* Voluminous Base Crown Covering Top & Back (Behind Face Plane) */}
-            <mesh position={[0, 0.08, -0.072]} scale={[1.22, 1.14, 1.10]}>
-              <sphereGeometry args={[0.188, 28, 22]} />
-              <meshStandardMaterial color="#3b2316" roughness={0.65} />
+            {/* Sleek Honey-Blonde Crown Cap (reveals neck, ears & bare shoulders cleanly) */}
+            <mesh position={[0, 0.042, -0.028]} scale={[1.07, 1.01, 1.03]} material={hairAssets.capMat}>
+              <sphereGeometry args={[0.184, 24, 20]} />
             </mesh>
-            {/* Plush Top Volume Puffs (Gives airy anime hair silhouette) */}
-            <mesh position={[0, 0.185, -0.035]} scale={[1.15, 0.85, 1.05]}>
-              <sphereGeometry args={[0.138, 20, 16]} />
-              <meshStandardMaterial color="#45291a" roughness={0.62} />
+            {/* Signature High Rounded Top-Bun */}
+            <mesh position={[0, 0.258, -0.032]} scale={[1.06, 0.94, 1.04]} material={hairAssets.bunMat}>
+              <sphereGeometry args={[0.106, 24, 20]} />
             </mesh>
-            <mesh position={[-0.125, 0.155, -0.045]} scale={[1.05, 0.92, 1.02]}>
-              <sphereGeometry args={[0.125, 18, 16]} />
-              <meshStandardMaterial color="#3b2316" roughness={0.65} />
+            {/* Pale Cyan-Aqua Ribbon Band & Delicate Bow around Bun Base (matches blue butterfly wings!) */}
+            <mesh position={[0, 0.195, -0.028]} rotation={[Math.PI * 0.5 + 0.12, 0, 0]}>
+              <torusGeometry args={[0.086, 0.016, 12, 28]} />
+              <meshStandardMaterial color="#7dd3fc" emissive="#38bdf8" emissiveIntensity={0.22} roughness={0.38} />
             </mesh>
-            <mesh position={[0.125, 0.155, -0.045]} scale={[1.05, 0.92, 1.02]}>
-              <sphereGeometry args={[0.125, 18, 16]} />
-              <meshStandardMaterial color="#3b2316" roughness={0.65} />
+            <mesh position={[-0.032, 0.205, 0.056]} rotation={[0.18, 0.3, 0.42]} scale={[1.25, 0.72, 0.55]}>
+              <sphereGeometry args={[0.024, 10, 10]} />
+              <meshStandardMaterial color="#7dd3fc" emissive="#38bdf8" emissiveIntensity={0.22} roughness={0.38} />
             </mesh>
-            <mesh position={[-0.175, 0.075, -0.055]} scale={[0.92, 1.05, 1.04]}>
-              <sphereGeometry args={[0.118, 18, 16]} />
-              <meshStandardMaterial color="#45291a" roughness={0.64} />
+            <mesh position={[0.032, 0.205, 0.056]} rotation={[0.18, -0.3, -0.42]} scale={[1.25, 0.72, 0.55]}>
+              <sphereGeometry args={[0.024, 10, 10]} />
+              <meshStandardMaterial color="#7dd3fc" emissive="#38bdf8" emissiveIntensity={0.22} roughness={0.38} />
             </mesh>
-            <mesh position={[0.175, 0.075, -0.055]} scale={[0.92, 1.05, 1.04]}>
-              <sphereGeometry args={[0.118, 18, 16]} />
-              <meshStandardMaterial color="#45291a" roughness={0.64} />
-            </mesh>
-            {/* Upper Hairline Cap framing top of forehead */}
-            <mesh position={[0, 0.155, 0.032]} scale={[1.16, 0.72, 0.90]}>
-              <sphereGeometry args={[0.168, 22, 16]} />
-              <meshStandardMaterial color="#3b2316" roughness={0.64} />
-            </mesh>
-            {/* Glossy Anime Specular Halo Ring across Fluffy Crown */}
-            <mesh position={[0, 0.200, -0.008]} rotation={[Math.PI * 0.42, 0, 0]} scale={[1.08, 0.92, 0.35]}>
-              <torusGeometry args={[0.152, 0.017, 10, 28, Math.PI * 1.15]} />
-              <meshStandardMaterial color="#8c5838" roughness={0.32} metalness={0.05} transparent opacity={0.72} />
-            </mesh>
-
-            {/* Fluffy Layered Forehead Bangs (Soft rounded tufts neatly above eyebrows) */}
-            <mesh position={[0, 0.145, 0.148]} scale={[1.05, 0.95, 0.92]} rotation={[2.68, 0, 0]}>
-              <coneGeometry args={[0.044, 0.092, 12]} />
-              <meshStandardMaterial color="#45291a" roughness={0.62} />
-            </mesh>
-            <mesh position={[-0.074, 0.135, 0.142]} rotation={[2.75, -0.22, -0.34]}>
-              <coneGeometry args={[0.052, 0.110, 12]} />
-              <meshStandardMaterial color="#3b2316" roughness={0.62} />
-            </mesh>
-            <mesh position={[0.074, 0.135, 0.142]} rotation={[2.75, 0.22, 0.34]}>
-              <coneGeometry args={[0.052, 0.110, 12]} />
-              <meshStandardMaterial color="#3b2316" roughness={0.62} />
-            </mesh>
-            <mesh position={[-0.148, 0.112, 0.105]} rotation={[2.80, -0.45, -0.42]}>
-              <coneGeometry args={[0.050, 0.125, 12]} />
-              <meshStandardMaterial color="#45291a" roughness={0.62} />
-            </mesh>
-            <mesh position={[0.148, 0.112, 0.105]} rotation={[2.80, 0.45, 0.42]}>
-              <coneGeometry args={[0.050, 0.125, 12]} />
-              <meshStandardMaterial color="#45291a" roughness={0.62} />
-            </mesh>
-
-            {/* Fluffy Rounded Cheek-Framing Short Bob Sides (Softly swish when moving!) */}
-            <group ref={hairTuftLeftRef} position={[-0.202, 0.048, 0.012]} rotation={[0.05, 0, -0.06]}>
-              {/* Plush Outer Side Curtain */}
-              <mesh position={[-0.018, -0.055, 0.012]} scale={[0.76, 1.28, 1.12]}>
-                <sphereGeometry args={[0.098, 20, 16]} />
-                <meshStandardMaterial color="#3b2316" roughness={0.64} />
-              </mesh>
-              {/* Soft Inward-Curled Bottom Bob Lip */}
-              <mesh position={[0.004, -0.140, 0.032]} scale={[0.88, 0.68, 0.96]}>
-                <sphereGeometry args={[0.072, 16, 14]} />
-                <meshStandardMaterial color="#45291a" roughness={0.62} />
-              </mesh>
-              {/* Wispy Front Cheek-Frame Tip */}
-              <mesh position={[0.015, -0.145, 0.078]} rotation={[2.95, 0.20, 0.22]}>
-                <coneGeometry args={[0.038, 0.115, 10]} />
-                <meshStandardMaterial color="#3b2316" roughness={0.64} />
-              </mesh>
-            </group>
-
-            <group ref={hairTuftRightRef} position={[0.202, 0.048, 0.012]} rotation={[0.05, 0, 0.06]}>
-              {/* Plush Outer Side Curtain */}
-              <mesh position={[0.018, -0.055, 0.012]} scale={[0.76, 1.28, 1.12]}>
-                <sphereGeometry args={[0.098, 20, 16]} />
-                <meshStandardMaterial color="#3b2316" roughness={0.64} />
-              </mesh>
-              {/* Soft Inward-Curled Bottom Bob Lip */}
-              <mesh position={[-0.004, -0.140, 0.032]} scale={[0.88, 0.68, 0.96]}>
-                <sphereGeometry args={[0.072, 16, 14]} />
-                <meshStandardMaterial color="#45291a" roughness={0.62} />
-              </mesh>
-              {/* Wispy Front Cheek-Frame Tip */}
-              <mesh position={[-0.015, -0.145, 0.078]} rotation={[2.95, -0.20, -0.22]}>
-                <coneGeometry args={[0.038, 0.115, 10]} />
-                <meshStandardMaterial color="#3b2316" roughness={0.64} />
-              </mesh>
-            </group>
-
-            {/* Fluffy Rounded Short Bob Back Shell & Tucked-In Nape Hem */}
-            <mesh position={[0, -0.012, -0.125]} scale={[1.28, 1.06, 1.10]}>
-              <sphereGeometry args={[0.172, 24, 20]} />
-              <meshStandardMaterial color="#3b2316" roughness={0.65} />
-            </mesh>
-            {/* Plush Curled-Under Bob Rim at Back Nape */}
-            <mesh position={[0, -0.105, -0.025]} rotation={[-Math.PI * 0.52, 0, 0]} scale={[1.22, 0.98, 0.80]}>
-              <torusGeometry args={[0.158, 0.048, 14, 28, Math.PI]} />
-              <meshStandardMaterial color="#45291a" roughness={0.63} />
-            </mesh>
-            {/* Soft Feathered Mini-Tips Along Back Bob Edge */}
-            <mesh position={[-0.105, -0.115, -0.175]} rotation={[-2.42, 0.15, -0.32]}>
-              <coneGeometry args={[0.050, 0.105, 12]} />
-              <meshStandardMaterial color="#45291a" roughness={0.64} />
-            </mesh>
-            <mesh position={[0, -0.120, -0.195]} rotation={[-2.40, 0, 0]}>
-              <coneGeometry args={[0.056, 0.112, 12]} />
-              <meshStandardMaterial color="#3b2316" roughness={0.64} />
-            </mesh>
-            <mesh position={[0.105, -0.115, -0.175]} rotation={[-2.42, -0.15, 0.32]}>
-              <coneGeometry args={[0.050, 0.105, 12]} />
-              <meshStandardMaterial color="#45291a" roughness={0.64} />
-            </mesh>
-
-            {/* Bouncy Signature Anime Ahoge (Peeking above fluffy bob crown) */}
-            <group ref={ahogeRef} position={[0.018, 0.258, 0.008]} rotation={[0, 0, 0.22]}>
-              <mesh position={[0.025, 0.048, 0]} rotation={[0, 0, -0.55]}>
-                <coneGeometry args={[0.024, 0.112, 12]} />
-                <meshStandardMaterial color="#4a2b1a" roughness={0.55} />
-              </mesh>
-            </group>
+            {/* Merged Silky GPU-Waving Strands (side-swept bangs, cheek wisps, swept-up sides & bun tendrils) */}
+            <mesh geometry={hairAssets.strandGeo} material={hairAssets.strandMat} frustumCulled={false} />
           </group>
         </group>
 

@@ -208,7 +208,7 @@ export default function PondWorld({ playerPosRef, isMovingRef, isGroundedRef }) 
     <>
       {/* Studio Ghibli 5pm Evening Sky & Fog Atmosphere (#df9c70 warm sunset horizon) */}
       <color attach="background" args={['#df9c70']} />
-      <fog attach="fog" args={['#df9c70', 20, 56]} />
+      <fog attach="fog" args={['#df9c70', 27, 64]} />
 
       {/* Warm Ambient 5pm Twilight Fill */}
       <ambientLight intensity={1.05} color="#faebd7" />
@@ -244,8 +244,8 @@ export default function PondWorld({ playerPosRef, isMovingRef, isGroundedRef }) 
       {/* Interactive Instanced Flora with Tethered Buoyancy, Neonic Glow & Touch Repulsion */}
       <PondFlora playerRef={playerPosRef} pondRadius={18} />
 
-      {/* Centerpiece: PlayLuma Lotus Flower Word Spelled out in Water Lilies */}
-      <FlowerWord word={flowerWord} center={[0, 0, -4.8]} scale={0.22} />
+      {/* Centerpiece: Large Pure-Lotus Interactive Flower Word (same blossom size as pond, flows away from player) */}
+      <FlowerWord word={flowerWord} center={[0, 0, -1.8]} scale={0.38} playerRef={playerPosRef} />
 
       {/* Floating Twilight Fireflies hovering over water */}
       <FloatingFireflies count={20} />
@@ -256,11 +256,12 @@ export default function PondWorld({ playerPosRef, isMovingRef, isGroundedRef }) 
           key={section.id}
           section={section}
           isActive={activeZone === section.id}
+          playerRef={playerPosRef}
         />
       ))}
 
       {/* Distant Sunset Horizon Scenery with THREE.LOD & Instanced Reeds/Pebbles */}
-      <PortfolioHorizonLOD />
+      <PortfolioHorizonLOD playerRef={playerPosRef} />
 
       {/* Continuous Dynamic Water Ripples from Walking Character */}
       <WaterRipples

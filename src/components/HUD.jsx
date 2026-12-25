@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { SECTIONS, usePortfolioStore } from '../store/usePortfolioStore';
 import { PORTAL_POSITION } from './portal/portalConfig';
+import { pondMusic } from '../utils/pondMusic';
 
 export default function HUD() {
   const activeZone = usePortfolioStore((state) => state.activeZone);
@@ -13,7 +14,73 @@ export default function HUD() {
   const setResolutionMode = usePortfolioStore((state) => state.setResolutionMode);
 
   const [toastMsg, setToastMsg] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [musicOn, setMusicOn] = useState(false);
+  const [customTrackName, setCustomTrackName] = useState(null);
+  const [eightDOn, setEightDOn] = useState(true);
   const isInitialMount = useRef(true);
+  const settingsRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  // Stop & clean up ambient pond music when HUD unmounts (e.g. entering Wake game)
+  useEffect(() => {
+    return () => {
+      pondMusic.dispose();
+    };
+  }, []);
+
+  const handleToggleMusic = () => {
+    if (musicOn) {
+      pondMusic.stop();
+      setMusicOn(false);
+    } else {
+      const started = pondMusic.start();
+      setMusicOn(started);
+    }
+  };
+
+  const handleChooseTrack = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const name = pondMusic.loadCustomFile(file);
+    if (name) {
+      setCustomTrackName(name);
+      setMusicOn(true);
+    }
+    e.target.value = '';
+  };
+
+  const handleResetTrack = () => {
+    pondMusic.clearCustomFile();
+    setCustomTrackName(null);
+  };
+
+  const handleToggleEightD = () => {
+    setEightDOn((prev) => {
+      const next = !prev;
+      pondMusic.setEightD(next);
+      return next;
+    });
+  };
+
+  // Close settings popover on outside click or Escape
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const handleOutside = (e) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target)) {
+        setSettingsOpen(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setSettingsOpen(false);
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [settingsOpen]);
 
   // Surface temporary notification toast when switching resolution modes
   useEffect(() => {
@@ -61,95 +128,213 @@ export default function HUD() {
         </div>
       )}
 
-      {/* Top Floating Glassmorphism Bar */}
-      <header className="top-nav-bar">
-        <div className="branding">
-          <div className="status-dot"></div>
-          <span className="brand-name">Komorebi Pond</span>
-          <span className="brand-sub">3D Portfolio</span>
-        </div>
-
-        {/* Quick-Jump Section Buttons */}
-        <nav className="nav-buttons">
-          {Object.values(SECTIONS).map((section) => {
-            const isCurrent = activeZone === section.id;
-            return (
-              <button
-                key={section.id}
-                onClick={() => handleNavClick(section.id)}
-                className={`nav-btn ${isCurrent ? 'active' : ''}`}
-                style={{
-                  '--accent-color': section.color
-                }}
-              >
-                <span className="nav-btn-dot" style={{ backgroundColor: section.color }}></span>
-                {section.title}
-              </button>
-            );
-          })}
-          <button
-            onClick={handlePortalClick}
-            className="nav-btn"
-            style={{
-              '--accent-color': '#f59e0b'
-            }}
-            title="Walk directly to the Wake teleport portal"
-          >
-            <span className="nav-btn-dot" style={{ backgroundColor: '#f59e0b' }}></span>
-            Wake Portal
-          </button>
-        </nav>
-
-        {/* PlayLuma Flower Word Selector */}
-        <div className="flower-word-pill">
-          <span className="flower-icon">🪷</span>
-          <span className="flower-label">Flowers:</span>
-          {['WELCOME', 'MAYANK', 'GHIBLI'].map((w) => (
+      {/* Vertically Stacked Navigation Buttons on the Left */}
+      <nav className="left-nav-rail" aria-label="Portfolio sections">
+        {Object.values(SECTIONS).map((section) => {
+          const isCurrent = activeZone === section.id;
+          return (
             <button
-              key={w}
-              onClick={() => setFlowerWord(w)}
-              className={`flower-word-btn ${flowerWord === w ? 'active' : ''}`}
-              title={`Spell ${w} with floating lotus blossoms`}
+              key={section.id}
+              type="button"
+              onClick={() => handleNavClick(section.id)}
+              className={`nav-btn ${isCurrent ? 'active' : ''}`}
+              style={{
+                '--accent-color': section.color
+              }}
             >
-              {w}
+              <span className="nav-btn-dot" style={{ backgroundColor: section.color }}></span>
+              {section.title}
             </button>
-          ))}
+          );
+        })}
+        <button
+          type="button"
+          onClick={handlePortalClick}
+          className="nav-btn"
+          style={{
+            '--accent-color': '#f59e0b'
+          }}
+          title="Walk directly to the Wake teleport portal"
+        >
+          <span className="nav-btn-dot" style={{ backgroundColor: '#f59e0b' }}></span>
+          Wake Portal
+        </button>
+      </nav>
+
+      {/* Top-Right Hollow Outline Controls: Music & Settings Gear */}
+      <div className="settings-wrapper" ref={settingsRef}>
+        <div className="top-right-buttons">
+          <button
+            type="button"
+            className={`music-toggle-btn ${musicOn ? 'playing' : ''}`}
+            onClick={handleToggleMusic}
+            aria-label={musicOn ? 'Mute ambient pond music' : 'Play ambient pond music'}
+            aria-pressed={musicOn}
+            title={musicOn ? 'Music On (click to mute)' : 'Music Off (click to play)'}
+          >
+            <svg
+              className="music-note-svg"
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9 18V5l12-2v13" />
+              <circle cx="6" cy="18" r="3" />
+              <circle cx="18" cy="16" r="3" />
+              {!musicOn && <line x1="3" y1="3" x2="21" y2="21" />}
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            className={`settings-gear-btn ${settingsOpen ? 'open' : ''}`}
+            onClick={() => setSettingsOpen((o) => !o)}
+            aria-label="Settings"
+            aria-expanded={settingsOpen}
+            aria-controls="hud-settings-panel"
+            title="Settings (Flowers & Display Mode)"
+          >
+            <svg
+              className="settings-gear-svg"
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3.2" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
         </div>
 
-        {/* Two Resolution Modes Switcher */}
-        <div className="resolution-pill">
-          <span className="res-icon">🖥️</span>
-          <span className="res-label">Mode:</span>
-          <button
-            onClick={() => setResolutionMode('high-res')}
-            className={`res-btn ${resolutionMode === 'high-res' ? 'active' : ''}`}
-            title="High Resolution Mode: Crisp native pixels and maximum definition"
-          >
-            High Res
-          </button>
-          <button
-            onClick={() => setResolutionMode('slightly-increased')}
-            className={`res-btn ${resolutionMode === 'slightly-increased' ? 'active' : ''}`}
-            title="Slightly Increased Pixels Mode: Soft stylized pixel quantization (0.88x DPR)"
-          >
-            Pixel Mode
-          </button>
-        </div>
+        {settingsOpen && (
+          <div id="hud-settings-panel" className="settings-panel" role="region" aria-label="Display settings">
+            {/* PlayLuma Flower Word Selector */}
+            <div className="settings-group">
+              <div className="settings-group-header">
+                <span className="flower-icon" aria-hidden="true">🪷</span>
+                <span className="flower-label">Flowers</span>
+              </div>
+              <div className="settings-options-row">
+                {['WELCOME', 'MAYANK', 'GHIBLI'].map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => setFlowerWord(w)}
+                    className={`flower-word-btn ${flowerWord === w ? 'active' : ''}`}
+                    title={`Spell ${w} with floating lotus blossoms`}
+                  >
+                    {w}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-        {/* Controls Pill Hint */}
-        <div className="controls-hint">
-          <span className="key-badge">WASD</span>
-          <span className="key-divider">/</span>
-          <span className="key-badge">Click</span>
-          <span className="hint-label">Move</span>
-          <span className="hint-dot">•</span>
-          <span className="key-badge">Shift</span>
-          <span className="hint-label">Dash</span>
-          <span className="hint-dot">•</span>
-          <span className="key-badge">R</span>
-          <span className="hint-label">Res</span>
-        </div>
-      </header>
+            <div className="settings-divider" />
+
+            {/* Two Resolution Modes Switcher */}
+            <div className="settings-group">
+              <div className="settings-group-header">
+                <span className="res-icon" aria-hidden="true">🖥️</span>
+                <span className="res-label">Mode</span>
+              </div>
+              <div className="settings-options-row">
+                <button
+                  type="button"
+                  onClick={() => setResolutionMode('high-res')}
+                  className={`res-btn ${resolutionMode === 'high-res' ? 'active' : ''}`}
+                  title="High Resolution Mode: Crisp native pixels and maximum definition"
+                >
+                  High Res
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResolutionMode('slightly-increased')}
+                  className={`res-btn ${resolutionMode === 'slightly-increased' ? 'active' : ''}`}
+                  title="Slightly Increased Pixels Mode: Soft stylized pixel quantization (0.88x DPR)"
+                >
+                  Pixel Mode
+                </button>
+              </div>
+            </div>
+
+            <div className="settings-divider" />
+
+            {/* Custom BGM Track & 8D Spatial Audio */}
+            <div className="settings-group">
+              <div className="settings-group-header">
+                <span className="res-icon" aria-hidden="true">🎧</span>
+                <span className="res-label">BGM &amp; 8D Audio</span>
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="audio/*"
+                onChange={handleChooseTrack}
+                style={{ display: 'none' }}
+              />
+              <div className="settings-options-row">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`res-btn ${customTrackName ? 'active' : ''}`}
+                  title="Choose your own audio file (e.g. MP3/WAV) to play with 8D spatial audio"
+                >
+                  {customTrackName ? 'Change Song' : 'Load Audio'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleEightD}
+                  className={`res-btn ${eightDOn ? 'active' : ''}`}
+                  title="Toggle 360° HRTF 8D orbiting audio (best with headphones)"
+                >
+                  8D: {eightDOn ? 'ON' : 'OFF'}
+                </button>
+                {customTrackName && (
+                  <button
+                    type="button"
+                    onClick={handleResetTrack}
+                    className="res-btn"
+                    title="Switch back to built-in ambient pond soundscape"
+                  >
+                    Pond Ambience
+                  </button>
+                )}
+              </div>
+              {customTrackName && (
+                <div className="track-name-hint" title={customTrackName}>
+                  ♪ {customTrackName}
+                </div>
+              )}
+            </div>
+
+            {/* Controls Hint */}
+            <div className="settings-controls-hint">
+              <span className="key-badge">WASD</span>
+              <span className="key-divider">/</span>
+              <span className="key-badge">Click</span>
+              <span className="hint-label">Move</span>
+              <span className="hint-dot">•</span>
+              <span className="key-badge">Shift</span>
+              <span className="hint-label">Dash</span>
+              <span className="hint-dot">•</span>
+              <span className="key-badge">R</span>
+              <span className="hint-label">Res</span>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Proximity / Landmark Card (Bottom Sheet Glassmorphism) */}
       {activeSection && (

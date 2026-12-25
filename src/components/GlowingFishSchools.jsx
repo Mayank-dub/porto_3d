@@ -14,14 +14,14 @@ function getBedElevation(x, z) {
 // All submerged rocks and shrines with accurate clearance radii (no X-pillar obstacles!)
 // Guarantees no Koi path ever intersects or clips any real boulder or shrine.
 const KOI_OBSTACLES = [
-  // 7 Rock Clusters (SubmergedSeabed.jsx, boulder + companions)
-  { x: -5.8, z: -5.2, r: 1.72 },
-  { x: 5.2, z: -5.8, r: 1.68 },
-  { x: -7.2, z: 2.2, r: 1.72 },
-  { x: 6.8, z: 3.2, r: 1.65 },
-  { x: -2.2, z: 6.8, r: 1.70 },
-  { x: 3.8, z: 6.5, r: 1.65 },
-  { x: -1.2, z: -7.6, r: 1.62 },
+  // 7 Zigzag Rock Clusters (synced 1:1 with SubmergedSeabed.jsx)
+  { x: -11.4, z: -2.4, r: 1.55 },
+  { x: -7.2,  z:  3.2, r: 1.50 },
+  { x: -3.2,  z: -6.8, r: 1.55 },
+  { x:  0.6,  z:  5.4, r: 1.48 },
+  { x:  4.2,  z: -5.8, r: 1.52 },
+  { x:  7.8,  z:  3.4, r: 1.48 },
+  { x: 11.8,  z: -2.0, r: 1.45 },
   // 4 Primary Rōmon Gate Shrines (wider left/right stone plinth footprint)
   { x: -9.0, z: -8.0, r: 1.55 },
   { x: 9.0, z: -8.0, r: 1.55 },

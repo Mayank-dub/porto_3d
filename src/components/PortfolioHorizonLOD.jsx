@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { buildPillarClimbers } from './gateClimbers';
 
 // ============================================================================
 // Portfolio Distant Horizon Scenery — Distance-Based THREE.LOD + Instancing
@@ -267,6 +268,44 @@ function createSharedAssets(windUniforms) {
   const toriiPlaqueInnerGeo = new THREE.BoxGeometry(0.48, 0.68, 0.13);
   const toriiDaiwaGeo = new THREE.CylinderGeometry(0.31, 0.31, 0.14, 14);
 
+  // Lush climbing ivy vines wrapping both Torii legs from waterline (y = -0.05) up to 40% height (~1.78m)
+  // Built in pillar-local space (pillar center y = 2.02, tilted ±0.052 rad around Z)
+  const toriiRadiusAtLocalY = (ly) => {
+    const wy = ly + 2.02;
+    if (wy < 0.65) {
+      // Wraps snugly over flared submerged granite base (0.48 bottom -> 0.35 top)
+      return THREE.MathUtils.lerp(0.47, 0.355, Math.max(0, (wy + 0.05) / 0.70));
+    }
+    if (wy < 0.76) return 0.335; // clears collar ring
+    // Hugs tapered vermilion cedar column (0.31 bottom -> 0.24 top)
+    return THREE.MathUtils.lerp(0.31, 0.24, Math.min(1, wy / 4.1));
+  };
+  const toriiVineLeft = buildPillarClimbers({
+    yStart: -2.06,
+    yEnd: -0.24,
+    radiusAtY: toriiRadiusAtLocalY,
+    strandCount: 3,
+    stemRadius: 0.022,
+    leafSize: 0.24,
+    leavesPerStrand: 22,
+    turns: 1.75,
+    seed: 11.3,
+    budCount: 5,
+  });
+  const toriiVineRight = buildPillarClimbers({
+    yStart: -2.06,
+    yEnd: -0.24,
+    radiusAtY: toriiRadiusAtLocalY,
+    strandCount: 3,
+    stemRadius: 0.022,
+    leafSize: 0.24,
+    leavesPerStrand: 22,
+    turns: 1.75,
+    seed: 29.7,
+    budCount: 5,
+  });
+  const toriiVineMidGeo = new THREE.CylinderGeometry(0.31, 0.44, 1.76, 6);
+
   // Mid & Low tiers keep genuine OPEN archway silhouette (never a solid box!)
   const toriiPostMidGeo = new THREE.CylinderGeometry(0.26, 0.34, 4.85, 7);
   const toriiTopMidGeo = createCurvedLintelGeometry(5.85, 0.36, 0.62, 0.48, 10);
@@ -337,6 +376,24 @@ function createSharedAssets(windUniforms) {
     roughness: 0.26,
     metalness: 0.82,
   });
+  const toriiVineStemMat = new THREE.MeshStandardMaterial({
+    color: '#3b4a2b',
+    roughness: 0.88,
+  });
+  const toriiVineLeafMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.78,
+    side: THREE.DoubleSide,
+  });
+  const toriiVineBudMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.62,
+  });
+  const toriiVineMidMat = new THREE.MeshLambertMaterial({
+    color: '#4c7034',
+    transparent: true,
+    opacity: 0.76,
+  });
 
   // Mid-tier cheap Lambert materials matched tightly to High-tier palette (zero color pop on swap!)
   const stoneMidMat = new THREE.MeshLambertMaterial({ color: '#63564c' });
@@ -377,6 +434,13 @@ function createSharedAssets(windUniforms) {
       toriiPlaqueFrameGeo,
       toriiPlaqueInnerGeo,
       toriiDaiwaGeo,
+      toriiVineLeftStem: toriiVineLeft.stemGeo,
+      toriiVineLeftLeaf: toriiVineLeft.leafGeo,
+      toriiVineLeftBud: toriiVineLeft.budGeo,
+      toriiVineRightStem: toriiVineRight.stemGeo,
+      toriiVineRightLeaf: toriiVineRight.leafGeo,
+      toriiVineRightBud: toriiVineRight.budGeo,
+      toriiVineMidGeo,
       toriiPostMidGeo,
       toriiTopMidGeo,
       toriiSubMidGeo,
@@ -396,6 +460,10 @@ function createSharedAssets(windUniforms) {
       toriiCapRoofMat,
       toriiGraniteMat,
       toriiGoldMat,
+      toriiVineStemMat,
+      toriiVineLeafMat,
+      toriiVineBudMat,
+      toriiVineMidMat,
       stoneMidMat,
       boulderMidMat,
       mossMidMat,
@@ -446,6 +514,22 @@ function buildHorizonLOD(type, scale, rotY, assets, lodTiers) {
       const wedge = new THREE.Mesh(g.toriiWedgeGeo, m.toriiDarkWoodMat);
       wedge.position.set(side * 1.61, 3.04, 0);
       high.add(wedge);
+
+      // Climbing ivy vines spiraling snugly up the tilted leg from waterline to 40% height (~1.78m)
+      const vineStem = new THREE.Mesh(side < 0 ? g.toriiVineLeftStem : g.toriiVineRightStem, m.toriiVineStemMat);
+      vineStem.position.set(side * 1.66, 2.02, 0);
+      vineStem.rotation.z = side * 0.052;
+      const vineLeaf = new THREE.Mesh(side < 0 ? g.toriiVineLeftLeaf : g.toriiVineRightLeaf, m.toriiVineLeafMat);
+      vineLeaf.position.set(side * 1.66, 2.02, 0);
+      vineLeaf.rotation.z = side * 0.052;
+      high.add(vineStem, vineLeaf);
+      const budGeo = side < 0 ? g.toriiVineLeftBud : g.toriiVineRightBud;
+      if (budGeo) {
+        const vineBud = new THREE.Mesh(budGeo, m.toriiVineBudMat);
+        vineBud.position.set(side * 1.66, 2.02, 0);
+        vineBud.rotation.z = side * 0.052;
+        high.add(vineBud);
+      }
     });
 
     // Sweeping upward-curved upper lintels & weather cap roof
@@ -471,7 +555,10 @@ function buildHorizonLOD(type, scale, rotY, assets, lodTiers) {
       const mPost = new THREE.Mesh(g.toriiPostMidGeo, m.toriiMidMat);
       mPost.position.set(side * 1.68, 1.56, 0);
       mPost.rotation.z = side * 0.048;
-      mid.add(mPost);
+      const mVine = new THREE.Mesh(g.toriiVineMidGeo, m.toriiVineMidMat);
+      mVine.position.set(side * 1.72, 0.86, 0);
+      mVine.rotation.z = side * 0.048;
+      mid.add(mPost, mVine);
     });
     const mTop = new THREE.Mesh(g.toriiTopMidGeo, m.toriiCapMidMat);
     mTop.position.set(0, 4.02, 0);
@@ -547,13 +634,14 @@ function buildHorizonLOD(type, scale, rotY, assets, lodTiers) {
   return lod;
 }
 
-export default function PortfolioHorizonLOD() {
+export default function PortfolioHorizonLOD({ playerRef }) {
   const { camera } = useThree();
   const lodGroupRef = useRef();
   const reedsMeshRef = useRef();
   const cattailsMeshRef = useRef();
   const pebblesMeshRef = useRef();
   const lastCamPosRef = useRef(new THREE.Vector3(999, 999, 999));
+  const lastPlayerPosRef = useRef(new THREE.Vector3(999, 999, 999));
   const frameCountRef = useRef(0);
 
   const windUniforms = useMemo(() => ({ uTime: { value: 0 } }), []);
@@ -566,9 +654,9 @@ export default function PortfolioHorizonLOD() {
     );
   }, []);
 
-  // Mobile culls only inside pure #df9c70 sunset fog (55u vs fog end 56u); laptop gets 20% gentler LOD (×1.2)
+  // Mobile culls only inside pure #df9c70 sunset fog (60u vs fog end 64u); laptop gets 20% gentler LOD (×1.2)
   const lodTiers = useMemo(
-    () => (isMobile ? { mid: 20, low: 36, cull: 55 } : { mid: 24, low: 43, cull: 66 }),
+    () => (isMobile ? { mid: 20, low: 36, cull: 60 } : { mid: 24, low: 43, cull: 72 }),
     [isMobile]
   );
 
@@ -703,14 +791,21 @@ export default function PortfolioHorizonLOD() {
   useFrame((_, rawDelta) => {
     windUniforms.uTime.value += Math.min(rawDelta, 0.05);
     frameCountRef.current++;
-    // Throttle LOD distance checks on mobile/idle frames (updates immediately when camera moves > 0.30u)
-    const movedSq = lastCamPosRef.current.distanceToSquared(camera.position);
-    if (movedSq < 0.09 && frameCountRef.current % 8 !== 0) return;
+    const hasPlayer = Boolean(playerRef?.current);
+    const movedCamSq = lastCamPosRef.current.distanceToSquared(camera.position);
+    const movedPlayerSq = hasPlayer
+      ? lastPlayerPosRef.current.distanceToSquared(playerRef.current)
+      : 0;
+    // Update immediately when either camera OR character moves > 0.30u (or every 8 frames)
+    if (movedCamSq < 0.09 && movedPlayerSq < 0.09 && frameCountRef.current % 8 !== 0) return;
     lastCamPosRef.current.copy(camera.position);
+    if (hasPlayer) lastPlayerPosRef.current.copy(playerRef.current);
 
     const cx = camera.position.x;
     const cy = camera.position.y;
     const cz = camera.position.z;
+    const px = hasPlayer ? playerRef.current.x : cx;
+    const pz = hasPlayer ? playerRef.current.z : cz;
     const hyst = 2.2;
 
     for (let i = 0; i < lodObjects.length; i++) {
@@ -719,7 +814,12 @@ export default function PortfolioHorizonLOD() {
       const dx = lod.position.x - cx;
       const dy = lod.position.y - cy;
       const dz = lod.position.z - cz;
-      const d = Math.hypot(dx, dy, dz);
+      const camDist = Math.hypot(dx, dy, dz);
+      // Use whichever is closer (character OR camera) so approached gates/rocks/plants are always crisp!
+      const pDist = hasPlayer
+        ? Math.hypot(lod.position.x - px, lod.position.z - pz)
+        : camDist;
+      const d = Math.min(camDist, pDist);
 
       let nextTier = ud.tier;
       // Hysteresis deadband prevents rapid tier flickering while standing near a threshold

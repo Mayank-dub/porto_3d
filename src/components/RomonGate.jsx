@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { Float, Html } from '@react-three/drei';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { buildPillarClimbers } from './gateClimbers';
 
 // Shared architectural palette — classic Studio Ghibli vermilion & dark slate-indigo temple gate
 const COLORS = {
@@ -164,12 +165,16 @@ function getSharedRomonAssets() {
     roofTile: [],
     roofRidge: [],
     gold: [],
+    vineStem: [],
+    vineLeaf: [],
+    vineBud: [],
   };
 
   // Mid-tier buckets (skips tiny balusters, lattice, mullions, and bronze collars for fast distant rendering)
   const midVermilion = [];
   const midRoof = [];
   const midPlaster = [];
+  const midVine = [];
 
   // 1. Submerged stone foundations
   [-0.98, 0.98].forEach((px) => {
@@ -184,11 +189,41 @@ function getSharedRomonAssets() {
     [-0.98, 0.44],
     [0.98, 0.44],
   ];
-  pillarPositions.forEach(([px, pz]) => {
+  pillarPositions.forEach(([px, pz], idx) => {
     addPart(b.bronze, new THREE.CylinderGeometry(0.135, 0.155, 0.18, 10), px, 0.15, pz);
     addPart(b.vermilion, new THREE.CylinderGeometry(0.105, 0.118, 2.04, 12), px, 1.18, pz);
     addPart(b.gold, new THREE.CylinderGeometry(0.125, 0.115, 0.07, 10), px, 2.12, pz);
     addPart(midVermilion, new THREE.CylinderGeometry(0.11, 0.125, 2.94, 6), px, 0.62, pz);
+
+    // Climbing ivy vines wrapping tightly from waterline up to 40% of gate height (~1.86m)
+    const climbers = buildPillarClimbers({
+      yStart: 0.04,
+      yEnd: 1.86,
+      radiusAtY: (y) => {
+        if (y < 0.25) return THREE.MathUtils.lerp(0.158, 0.136, Math.max(0, (y - 0.06) / 0.19));
+        return THREE.MathUtils.lerp(0.118, 0.106, Math.min(1, (y - 0.16) / 2.04));
+      },
+      strandCount: 2,
+      stemRadius: 0.013,
+      leafSize: 0.135,
+      leavesPerStrand: 24,
+      turns: 2.0,
+      seed: 1.7 + idx * 3.1,
+      budCount: 4,
+    });
+    const st = climbers.stemGeo;
+    st.translate(px, 0, pz);
+    b.vineStem.push(st);
+    const lf = climbers.leafGeo;
+    lf.translate(px, 0, pz);
+    b.vineLeaf.push(lf);
+    if (climbers.budGeo) {
+      climbers.budGeo.translate(px, 0, pz);
+      b.vineBud.push(climbers.budGeo);
+    }
+
+    // Subtle mid-tier leafy sleeve up to 40% height so LOD swaps have zero pop
+    addPart(midVine, new THREE.CylinderGeometry(0.135, 0.162, 1.76, 6), px, 0.90, pz);
   });
 
   // Lower cross-beams
@@ -303,15 +338,24 @@ function getSharedRomonAssets() {
     roofTile: finalizeBucket(b.roofTile),
     roofRidge: finalizeBucket(b.roofRidge),
     gold: finalizeBucket(b.gold),
+    vineStem: mergeGeometries(b.vineStem, false),
+    vineLeaf: mergeGeometries(b.vineLeaf, false),
+    vineBud: b.vineBud.length ? mergeGeometries(b.vineBud, false) : null,
     midVermilion: finalizeBucket(midVermilion),
     midRoof: finalizeBucket(midRoof),
     midPlaster: finalizeBucket(midPlaster),
+    midVine: finalizeBucket(midVine),
     lanternBody: createLanternBodyGeometry(),
     lanternCaps: finalizeBucket(lanternCapBucket),
     lanternGoldRing: new THREE.SphereGeometry(0.036, 6, 6),
     lanternTassel: new THREE.ConeGeometry(0.042, 0.24, 6),
     windowGlow: new THREE.BoxGeometry(0.56, 0.44, 0.03),
   };
+
+  // Clean up temporary climber per-leg buffers after merging
+  b.vineStem.forEach((p) => p.dispose());
+  b.vineLeaf.forEach((p) => p.dispose());
+  b.vineBud.forEach((p) => p.dispose());
 
   const mats = {
     vermilion: new THREE.MeshStandardMaterial({ color: COLORS.vermilion, roughness: 0.52, metalness: 0.08 }),
@@ -324,10 +368,14 @@ function getSharedRomonAssets() {
     stoneBase: new THREE.MeshStandardMaterial({ color: COLORS.stoneBase, roughness: 0.82 }),
     gold: new THREE.MeshStandardMaterial({ color: COLORS.gold, roughness: 0.26, metalness: 0.82 }),
     bronze: new THREE.MeshStandardMaterial({ color: COLORS.bronze, roughness: 0.42, metalness: 0.65 }),
+    vineStem: new THREE.MeshStandardMaterial({ color: '#3b4a2b', roughness: 0.88 }),
+    vineLeaf: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, side: THREE.DoubleSide }),
+    vineBud: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 }),
     // Cheap Lambert materials for mid-distance LOD tier
     midVermilion: new THREE.MeshLambertMaterial({ color: COLORS.vermilion }),
     midRoof: new THREE.MeshLambertMaterial({ color: COLORS.roofTile, side: THREE.DoubleSide }),
     midPlaster: new THREE.MeshLambertMaterial({ color: COLORS.plaster }),
+    midVine: new THREE.MeshLambertMaterial({ color: '#4c7034', transparent: true, opacity: 0.78 }),
   };
 
   sharedAssets = { geos, mats };
@@ -336,7 +384,7 @@ function getSharedRomonAssets() {
 
 const _gateWorldPos = new THREE.Vector3();
 
-export function RomonGate({ section, isActive }) {
+export function RomonGate({ section, isActive, playerRef }) {
   const { camera } = useThree();
   const rootRef = useRef();
   const highGroupRef = useRef();
@@ -412,15 +460,20 @@ export function RomonGate({ section, isActive }) {
       innerRingRef.current.rotation.z = t * 0.35;
     }
 
-    // Distance-based LOD swap with ±2.5u hysteresis deadband (prevents flickering near boundaries)
+    // Distance-based LOD driven by whichever is closer: the character OR the camera
+    // Ensures gates stay crystal-clear when the character is near even while zoomed out!
     _gateWorldPos.set(x, 1.8, z);
     const camDist = camera.position.distanceTo(_gateWorldPos);
+    const pDist = playerRef?.current
+      ? Math.hypot(playerRef.current.x - x, playerRef.current.z - z)
+      : camDist;
+    const focusDist = Math.min(camDist, pDist);
     if (frameRef.current % 4 === 1 && highGroupRef.current && midGroupRef.current) {
       if (isActive) {
         isHighRef.current = true;
-      } else if (isHighRef.current && camDist > midDist + 2.5) {
+      } else if (isHighRef.current && focusDist > midDist + 2.5) {
         isHighRef.current = false;
-      } else if (!isHighRef.current && camDist < midDist - 1.5) {
+      } else if (!isHighRef.current && focusDist < midDist - 1.5) {
         isHighRef.current = true;
       }
       highGroupRef.current.visible = isHighRef.current;
@@ -435,10 +488,10 @@ export function RomonGate({ section, isActive }) {
 
     // Smart lighting LOD with wide subtle 9.5u bloom fade (zero brightness step on approach!)
     if (lanternLightRef.current) {
-      const activeLight = camDist < lightMaxDist || isActive;
+      const activeLight = focusDist < lightMaxDist || isActive;
       lanternLightRef.current.visible = activeLight;
       if (activeLight) {
-        const rawFade = THREE.MathUtils.clamp((lightMaxDist - camDist) / 9.5, 0.0, 1.0);
+        const rawFade = THREE.MathUtils.clamp((lightMaxDist - focusDist) / 9.5, 0.0, 1.0);
         const fade = rawFade * rawFade * (3 - 2 * rawFade); // Smoothstep
         const base = isActive ? 3.0 : 2.1 * fade;
         lanternLightRef.current.intensity = base + Math.sin(t * 3.4 + phase) * 0.28 * fade;
@@ -494,15 +547,19 @@ export function RomonGate({ section, isActive }) {
           <mesh geometry={geos.roofTile} material={mats.roofTile} />
           <mesh geometry={geos.roofRidge} material={mats.roofRidge} />
           <mesh geometry={geos.gold} material={mats.gold} />
+          <mesh geometry={geos.vineStem} material={mats.vineStem} />
+          <mesh geometry={geos.vineLeaf} material={mats.vineLeaf} />
+          {geos.vineBud && <mesh geometry={geos.vineBud} material={mats.vineBud} />}
           <mesh position={[0, 2.98, -0.545]} geometry={geos.windowGlow} material={lanternMat} />
           <mesh position={[0, 2.98, 0.545]} geometry={geos.windowGlow} material={lanternMat} />
         </group>
 
-        {/* MID-DETAIL FAST LAMBERT TIER (only 3 static draw calls when far away!) */}
+        {/* MID-DETAIL FAST LAMBERT TIER (only 4 static draw calls when far away!) */}
         <group ref={midGroupRef} visible={false}>
           <mesh geometry={geos.midVermilion} material={mats.midVermilion} />
           <mesh geometry={geos.midPlaster} material={mats.midPlaster} />
           <mesh geometry={geos.midRoof} material={mats.midRoof} />
+          <mesh geometry={geos.midVine} material={mats.midVine} />
         </group>
 
         {/* Central Hanging Japanese Lantern (always visible & swaying gently!) */}

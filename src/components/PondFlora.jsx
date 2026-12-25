@@ -7,7 +7,7 @@ const FLOWER_COUNT = 160;
 const MINI_BLOSSOM_COUNT = 90;
 
 // Authentic Studio Ghibli palettes with richer, higher-opacity colors and radiant neonic values:
-const FLOWER_VARIANTS = {
+export const FLOWER_VARIANTS = {
   pink: {
     name: 'pink',
     base: '#be123c', // Deep rich rose
@@ -49,7 +49,7 @@ function ensureNonIndexed(geo) {
 // Emits a soft, directional glow emanating from the flower base
 // and fanning out onto one side of the water (forward-right towards viewer/reflection vector)
 let cachedDirectionalGlowTexture = null;
-function getDirectionalGlowTexture() {
+export function getDirectionalGlowTexture() {
   if (cachedDirectionalGlowTexture) return cachedDirectionalGlowTexture;
   if (typeof document === 'undefined') return null;
 
@@ -1056,7 +1056,7 @@ export function PondFlora({ playerRef, pondRadius = 17 }) {
 // Standalone LotusFlower Component (Used by FlowerWord & Shrines)
 // -------------------------------------------------------------
 const cachedVariantGeos = {};
-function getCachedVariantGeo(variantKey = 'pink') {
+export function getCachedVariantGeo(variantKey = 'pink') {
   const v = FLOWER_VARIANTS[variantKey] || FLOWER_VARIANTS.pink;
   if (!cachedVariantGeos[v.name]) {
     cachedVariantGeos[v.name] = createGhibliLotusGeometry(v.base, v.mid, v.tip);
