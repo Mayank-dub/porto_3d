@@ -106,7 +106,7 @@ export default function App() {
       <div className={`canvas-container mode-${resolutionMode}`}>
         {/* 3D Canvas supporting High-Res & Slightly-Increased Pixel Modes */}
         <Canvas
-          camera={{ position: [0, 10.5, 10.0], fov: 42, near: 0.1, far: 150 }}
+          camera={{ position: [0, 14.2, 13.5], fov: 42, near: 0.1, far: 150 }}
           dpr={targetDpr}
           gl={{
             antialias: resolutionMode === 'high-res',

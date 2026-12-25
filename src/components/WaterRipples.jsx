@@ -314,25 +314,25 @@ export default function WaterRipples({ playerPosRef, isMovingRef, isGroundedRef 
     }
 
     // ========================================================================
-    // 1. ANGELIC TIPTOE FOOTSTEP TRIGGER
+    // 1. ANGELIC TIPTOE FOOTSTEP TRIGGER (Soft Touchdown upon each Hop)
     // ========================================================================
     if (isGrounded && isMoving) {
       accumulatedDist.current += moveDist;
-      // Delicate tiptoe angel stride threshold (~0.34m)
-      const stepThreshold = 0.34;
-      if (accumulatedDist.current >= stepThreshold) {
-        accumulatedDist.current %= stepThreshold;
+      // Stride distance between soft water touchdowns (2.8m for graceful Ghibli fairy bounds)
+      const hopStrideThreshold = 2.8;
+      if (accumulatedDist.current >= hopStrideThreshold) {
+        accumulatedDist.current %= hopStrideThreshold;
         footSide.current = -footSide.current; // Alternate left and right tiptoes
 
         // Lateral foot displacement perpendicular to movement heading
         const lateralAngle = heading + Math.PI / 2;
-        const footSpread = 0.12; // 12cm between left and right tiptoes
+        const footSpread = 0.08;
         const footX = pPos.x + Math.cos(lateralAngle) * (footSpread * footSide.current);
         const footZ = pPos.z - Math.sin(lateralAngle) * (footSpread * footSide.current);
 
         // Spawn thin, crisp, high-opacity Ghibli ripple & awaken bioluminescent plankton
-        spawnRipple(footX, footZ, 0.98, 1.6, 1.35);
-        spawnBioluminescentCreatures(footX, footZ, 8, 12, 0.16);
+        spawnRipple(footX, footZ, 0.98, 2.2, 1.6);
+        spawnBioluminescentCreatures(footX, footZ, 12, 16, 0.22);
       }
     } else {
       accumulatedDist.current = 0;
